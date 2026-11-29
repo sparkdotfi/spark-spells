@@ -1806,7 +1806,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         // Drain stale PacketSent logs (e.g. from a previous run of this integration whose bridge
         // cursor was rolled back by the snapshot/revert in _runSLLE2ETests) so that only the
         // packet sent below gets relayed.
-        _drainLZPendingPackets(p.destinationChainId);
+        _drainLZPendingPackets(p.sourceChainId, p.destinationChainId);
 
         chainData[p.destinationChainId].domain.selectFork();
 
@@ -1892,11 +1892,9 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
             chainData[p.sourceChainId].domain.selectFork();
 
-            Bridge storage bridge = _getLZBridge(p.destinationChainId);
+            _relayLZMessages(p.sourceChainId, p.destinationChainId, p.oftAddress, p.destinationOftAddress);
 
-            LZBridgeTesting.relayMessagesToDestination(bridge, true, p.oftAddress, p.destinationOftAddress);
-
-            // `LZBridgeTesting.relayMessagesToDestination` ends on `destinationChain` selected as fork.
+            // `_relayLZMessages` ends on `destinationChain` selected as fork.
             assertEq(IERC20(p.destinationAsset).balanceOf(p.destinationReceiver), destinationBalanceBefore + p.transferAmount);
         }
 
@@ -1917,26 +1915,42 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         assertEq(p.ctx.rateLimits.getCurrentRateLimit(p.transferKey), p.ctx.rateLimits.getRateLimitData(p.transferKey).maxAmount);
     }
 
-    function _getLZBridge(uint256 domainId) internal view returns (Bridge storage) {
-        Bridge[] storage bridges = chainData[domainId].bridges;
-        for (uint256 i = 0; i < bridges.length; i++) {
-            if (bridges[i].bridgeType == BridgeType.LZ) {
-                return bridges[i];
-            }
-        }
-        revert("No LZ bridge found for domain");
+    /// @dev Returns the LZ bridge for a transfer between Ethereum and a foreign chain, in either direction.
+    ///      The bridge is registered under the foreign chain with Ethereum as its `source`, so `fromEthereum`
+    ///      tells whether the transfer goes along the bridge (source -> destination) or against it.
+    function _getLZBridge(uint256 sourceChainId, uint256 destinationChainId)
+        internal view returns (Bridge storage bridge, bool fromEthereum)
+    {
+        fromEthereum = sourceChainId == ChainIdUtils.Ethereum();
+
+        require(
+            fromEthereum != (destinationChainId == ChainIdUtils.Ethereum()),
+            "SLL/_getLZBridge/exactly one side must be Ethereum"
+        );
+
+        bridge = _getBridge(fromEthereum ? destinationChainId : sourceChainId, BridgeType.LZ);
     }
 
-    /// @dev Advances the LZ bridge's log cursor past all pending PacketSent logs without
-    ///      delivering them, discarding stale packets left over from previous runs.
-    function _drainLZPendingPackets(uint256 destinationChainId) internal {
-        Bridge storage bridge = _getLZBridge(destinationChainId);
-        RecordedLogs.ingestAndFilterLogs(bridge, true, PACKET_SENT_TOPIC, bridge.sourceCrossChainMessenger);
+    /// @dev Delivers the pending LZ packets sent from `sourceChainId` to `destinationChainId`.
+    ///      Ends with the `destinationChainId` fork selected.
+    function _relayLZMessages(uint256 sourceChainId, uint256 destinationChainId, address sender, address receiver) internal {
+        ( Bridge storage bridge, bool fromEthereum ) = _getLZBridge(sourceChainId, destinationChainId);
+
+        if (fromEthereum) LZBridgeTesting.relayMessagesToDestination(bridge, true, sender, receiver);
+        else              LZBridgeTesting.relayMessagesToSource(bridge, true, sender, receiver);
     }
 
-    function _drainLZPendingPacketsToSource(uint256 destinationChainId) internal {
-        Bridge storage bridge = _getLZBridge(destinationChainId);
-        RecordedLogs.ingestAndFilterLogs(bridge, false, PACKET_SENT_TOPIC, bridge.destinationCrossChainMessenger);
+    /// @dev Advances the LZ bridge's log cursor for the `sourceChainId` -> `destinationChainId` direction past
+    ///      all pending PacketSent logs without delivering them, discarding stale packets left over from previous runs.
+    function _drainLZPendingPackets(uint256 sourceChainId, uint256 destinationChainId) internal {
+        ( Bridge storage bridge, bool fromEthereum ) = _getLZBridge(sourceChainId, destinationChainId);
+
+        RecordedLogs.ingestAndFilterLogs(
+            bridge,
+            fromEthereum,
+            PACKET_SENT_TOPIC,
+            fromEthereum ? bridge.sourceCrossChainMessenger : bridge.destinationCrossChainMessenger
+        );
     }
 
     function _skipLZPendingNonces(
@@ -2537,11 +2551,11 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         if (domainId == ChainIdUtils.ArbitrumOne()) {
             domainUsdc   = IERC20(Arbitrum.USDC);
             domainCctpId = CCTPForwarder.DOMAIN_ID_CIRCLE_ARBITRUM_ONE;
-            bridge       = chainData[domainId].bridges[3];
+            bridge       = _getBridge(domainId, BridgeType.CCTP_V2);
         } else if (domainId == ChainIdUtils.Base()) {
             domainUsdc   = IERC20(Base.USDC);
             domainCctpId = CCTPForwarder.DOMAIN_ID_CIRCLE_BASE;
-            bridge       = chainData[domainId].bridges[2];
+            bridge       = _getBridge(domainId, BridgeType.CCTP_V2);
         } else {
             revert("SLL/unknown domain");
         }
@@ -2679,7 +2693,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         require(usdcAmount != 0, "SLL/_bridgeUSDCToMainnet/usdcAmount must be greater than 0");
 
         IERC20 domainUsdc;
-        Bridge storage bridge = chainData[domainId].bridges[1];
+        Bridge storage bridge = _getBridge(domainId, BridgeType.CCTP);
 
         if (domainId == ChainIdUtils.ArbitrumOne()) {
             domainUsdc = IERC20(Arbitrum.USDC);
@@ -2766,10 +2780,10 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         if (domainId == ChainIdUtils.ArbitrumOne()) {
             domainUsdc = IERC20(Arbitrum.USDC);
-            bridge = chainData[domainId].bridges[3];
+            bridge = _getBridge(domainId, BridgeType.CCTP_V2);
         } else if (domainId == ChainIdUtils.Base()) {
             domainUsdc = IERC20(Base.USDC);
-            bridge = chainData[domainId].bridges[2];
+            bridge = _getBridge(domainId, BridgeType.CCTP_V2);
         } else {
             revert("SLL/unknown domain");
         }
@@ -3183,7 +3197,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         v.arbPauUsdt0 = IERC20(Arbitrum.USDT0).balanceOf(Arbitrum.SPUSDT_PAU_ALM_PROXY);
 
         // Discard stale Ethereum -> Arbitrum packets so only this flow's messages are relayed.
-        _drainLZPendingPackets(ChainIdUtils.ArbitrumOne());
+        _drainLZPendingPackets(ChainIdUtils.Ethereum(), ChainIdUtils.ArbitrumOne());
 
         chainData[ChainIdUtils.XLayer()].domain.selectFork();
 
@@ -3194,7 +3208,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         v.xlayerProxyUsdt0 = IERC20(XLayer.USDT0).balanceOf(XLayer.ALM_PROXY);
 
         // Discard stale Ethereum -> X Layer packets so only this flow's messages are relayed.
-        _drainLZPendingPackets(ChainIdUtils.XLayer());
+        _drainLZPendingPackets(ChainIdUtils.Ethereum(), ChainIdUtils.XLayer());
     }
 
     function _spUsdtE2ESelectFork(uint256 chainId) internal {
@@ -3295,7 +3309,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         SpUsdtContext memory ctx = _getSpUsdtContext(chainId);
 
         // Discard the packets to Ethereum sent before this step so only this flow's message is relayed.
-        _drainLZPendingPacketsToSource(chainId);
+        _drainLZPendingPackets(chainId, ChainIdUtils.Ethereum());
 
         bytes32 transferKey = _getSpUsdtLayerZeroTransferRateLimitKey(ctx, Ethereum.USDT_OFT, LZ_EID_ETHEREUM);
 
@@ -3329,7 +3343,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         _skipLZPendingNonces(Ethereum.USDT_OFT, ctx.endpointId, _toBytes32(ctx.oft), sentNonce);
 
-        LZBridgeTesting.relayMessagesToSource(_getLZBridge(chainId), true, ctx.oft, Ethereum.USDT_OFT);
+        _relayLZMessages(chainId, ChainIdUtils.Ethereum(), ctx.oft, Ethereum.USDT_OFT);
 
         _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
 
@@ -3376,7 +3390,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         _skipLZPendingNonces(ctx.oft, LZ_EID_ETHEREUM, _toBytes32(Ethereum.USDT_OFT), sentNonce);
 
-        LZBridgeTesting.relayMessagesToDestination(_getLZBridge(chainId), true, Ethereum.USDT_OFT, ctx.oft);
+        _relayLZMessages(ChainIdUtils.Ethereum(), chainId, Ethereum.USDT_OFT, ctx.oft);
 
         _spUsdtE2ESelectFork(chainId);
 

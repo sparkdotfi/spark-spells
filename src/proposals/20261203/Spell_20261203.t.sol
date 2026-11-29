@@ -40,11 +40,8 @@ import { MainnetController }                   from "../../../lib/spark-alm-cont
 import { RateLimitHelpers }                    from "../../../lib/spark-alm-controller/src/RateLimitHelpers.sol";
 
 import { CCTPForwarder } from "../../../lib/xchain-helpers/src/forwarders/CCTPForwarder.sol";
-import { LZForwarder }   from "../../../lib/xchain-helpers/src/forwarders/LZForwarder.sol";
 
-import { Bridge, BridgeType }    from "../../../lib/xchain-helpers/src/testing/Bridge.sol";
 import { Domain, DomainHelpers } from "../../../lib/xchain-helpers/src/testing/Domain.sol";
-import { LZBridgeTesting }       from "../../../lib/xchain-helpers/src/testing/bridges/LZBridgeTesting.sol";
 import { RecordedLogs }          from "../../../lib/xchain-helpers/src/testing/utils/RecordedLogs.sol";
 
 import { ChainIdUtils } from "../../libraries/ChainIdUtils.sol";
@@ -233,9 +230,6 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
     uint256 internal constant SKY_PAS_HOP        = 16 hours;
     uint256 internal constant SKY_PAS_MAX_CHANGE = 1.2e18;
 
-    // X Layer -> Ethereum LayerZero bridge for Item 3 (the harness only wires Ethereum -> X Layer).
-    Bridge internal xlayerToEthereumLZBridge;
-
     mapping(uint256 chainId => uint256 timestamp) internal forkTimestamp;
 
     IERC20   internal eth_usdt     = IERC20(Ethereum.USDT);
@@ -284,17 +278,6 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         _recordForkTimestamps();
 
         _skyCoreSpell();
-
-        xlayerToEthereumLZBridge = LZBridgeTesting.init(Bridge({
-            bridgeType:                     BridgeType.LZ,
-            source:                         chainData[ChainIdUtils.XLayer()].domain,
-            destination:                    chainData[ChainIdUtils.Ethereum()].domain,
-            sourceCrossChainMessenger:      LZ_ENDPOINT_XLAYER,
-            destinationCrossChainMessenger: LZForwarder.ENDPOINT_ETHEREUM,
-            lastSourceLogIndex:             0,
-            lastDestinationLogIndex:        0,
-            extraData:                      abi.encode(LZ_RECEIVE_LIBRARY_XLAYER, LZForwarder.RECEIVE_LIBRARY_ETHEREUM)
-        }));
 
         chainData[ChainIdUtils.Ethereum()].domain.selectFork();
     }
@@ -1181,7 +1164,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         chainData[ChainIdUtils.XLayer()].domain.selectFork();
 
-        LZBridgeTesting.relayMessagesToDestination(xlayerToEthereumLZBridge, true, USDT0_OFT_XLAYER, USDT_OFT);
+        _relayLZMessages(ChainIdUtils.XLayer(), ChainIdUtils.Ethereum(), USDT0_OFT_XLAYER, USDT_OFT);
 
         // The USDT0 lands in the Ethereum spUSDT PAU ALM Proxy.
 
@@ -1284,7 +1267,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         vm.deal(Arbitrum.ALM_RELAYER_MULTISIG, 1 ether);  // For LayerZero fees
 
         // Discard stale Ethereum -> Arbitrum packets so only this flow's messages are relayed.
-        _drainLZPendingPackets(ChainIdUtils.ArbitrumOne());
+        _drainLZPendingPackets(ChainIdUtils.Ethereum(), ChainIdUtils.ArbitrumOne());
 
         xlayer.selectFork();
         _warpToForkBlock(ChainIdUtils.XLayer());
@@ -1294,7 +1277,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         vm.deal(XLayer.ALM_RELAYER_MULTISIG, 1 ether);  // For LayerZero fees
 
         // Discard stale Ethereum -> X Layer packets so only this flow's messages are relayed.
-        _drainLZPendingPackets(ChainIdUtils.XLayer());
+        _drainLZPendingPackets(ChainIdUtils.Ethereum(), ChainIdUtils.XLayer());
 
         // Step 1: Spark Vaults agents (planner agent) set the Ethereum and Arbitrum spUSDT VSR to 3% and the X Layer SLL
         //         relayer (ALM Relayer Multisig) sets the X Layer spUSDT VSR to 3% using the ALMProxyFreezable, below
@@ -1525,7 +1508,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         _skipLZPendingNonces(Ethereum.USDT_OFT, LZ_EID_ARBITRUM, _toBytes32(Arbitrum.USDT_OFT), sentNonce);
 
-        LZBridgeTesting.relayMessagesToSource(_getLZBridge(ChainIdUtils.ArbitrumOne()), true, Arbitrum.USDT_OFT, Ethereum.USDT_OFT);
+        _relayLZMessages(ChainIdUtils.ArbitrumOne(), ChainIdUtils.Ethereum(), Arbitrum.USDT_OFT, Ethereum.USDT_OFT);
 
         _warpToForkBlock(ChainIdUtils.Ethereum());
 
@@ -1560,7 +1543,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         //          using the ForeignController
 
         // The Arbitrum -> Ethereum packet is already relayed, discard it so only this flow's X Layer message is relayed.
-        _drainLZPendingPacketsToSource(ChainIdUtils.XLayer());
+        _drainLZPendingPackets(ChainIdUtils.XLayer(), ChainIdUtils.Ethereum());
 
         assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(_xlayerSll_layerZero_transferKey()), type(uint256).max);
 
@@ -1593,7 +1576,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         _skipLZPendingNonces(Ethereum.USDT_OFT, LZ_EID_XLAYER, _toBytes32(USDT0_OFT_XLAYER), sentNonce);
 
-        LZBridgeTesting.relayMessagesToSource(_getLZBridge(ChainIdUtils.XLayer()), true, USDT0_OFT_XLAYER, Ethereum.USDT_OFT);
+        _relayLZMessages(ChainIdUtils.XLayer(), ChainIdUtils.Ethereum(), USDT0_OFT_XLAYER, Ethereum.USDT_OFT);
 
         _warpToForkBlock(ChainIdUtils.Ethereum());
 
@@ -1857,7 +1840,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         _skipLZPendingNonces(Arbitrum.USDT_OFT, LZ_EID_ETHEREUM, _toBytes32(Ethereum.USDT_OFT), sentNonce);
 
-        LZBridgeTesting.relayMessagesToDestination(_getLZBridge(ChainIdUtils.ArbitrumOne()), true, Ethereum.USDT_OFT, Arbitrum.USDT_OFT);
+        _relayLZMessages(ChainIdUtils.Ethereum(), ChainIdUtils.ArbitrumOne(), Ethereum.USDT_OFT, Arbitrum.USDT_OFT);
 
         vm.warp(arbTimestamp);
 
@@ -1942,7 +1925,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         _skipLZPendingNonces(USDT0_OFT_XLAYER, LZ_EID_ETHEREUM, _toBytes32(Ethereum.USDT_OFT), sentNonce);
 
-        LZBridgeTesting.relayMessagesToDestination(_getLZBridge(ChainIdUtils.XLayer()), true, Ethereum.USDT_OFT, USDT0_OFT_XLAYER);
+        _relayLZMessages(ChainIdUtils.Ethereum(), ChainIdUtils.XLayer(), Ethereum.USDT_OFT, USDT0_OFT_XLAYER);
 
         vm.warp(xlayerTimestamp);
 
@@ -2404,7 +2387,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         uint256 transferLimit = rateLimits.getCurrentRateLimit(p.transferKey);
 
-        _drainLZPendingPackets(p.destinationChainId);
+        _drainLZPendingPackets(p.sourceChainId, p.destinationChainId);
 
         chainData[p.destinationChainId].domain.selectFork();
 
@@ -2444,7 +2427,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         chainData[p.sourceChainId].domain.selectFork();
 
-        LZBridgeTesting.relayMessagesToDestination(_getLZBridge(p.destinationChainId), true, p.oft, p.destinationOft);
+        _relayLZMessages(p.sourceChainId, p.destinationChainId, p.oft, p.destinationOft);
 
         assertEq(IERC20(p.destinationAsset).balanceOf(p.destinationReceiver), destinationBalanceBefore + p.amount);
 
