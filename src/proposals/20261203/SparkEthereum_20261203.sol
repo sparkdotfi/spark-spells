@@ -61,6 +61,8 @@ interface ISparkVaultLike {
  * Forum:  https://forum.skyeco.com/t/december-3-2026-proposed-changes-to-spark-for-upcoming-spell/28472
  * Vote:   https://snapshot.org/#/s:sparkfi.eth/proposal/0x3cbcaa49797502d27203d7c9c07091a20949a50ec98413440cd40a2de9e8eaf2
  *         https://snapshot.org/#/s:sparkfi.eth/proposal/0xe06fa91d24ed8062f5295073697c01613020b4d4eeb36c0f6c995530a94c5206
+ *         https://snapshot.box/#/s:sparkfi.eth/proposal/0x54da1c4607e67aac0b74bc8b1f9f510d832e14a56c50a0432cb755151f790dec
+ *         https://snapshot.box/#/s:sparkfi.eth/proposal/0xe5ce326652237b01330131d3b5ef2dd682c5be506a59a63474a3af053969c2df
  */
 contract SparkEthereum_20261203 is SparkPayloadEthereum {
 
