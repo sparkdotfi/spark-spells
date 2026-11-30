@@ -55,6 +55,7 @@ interface ISparkVaultLike {
  *         - Claim accrued SparkLend reserves and route them to the Spark Liquidity Layer and the Spark Operations Multisig.
  *         Spark Treasury:
  *         - Transfer USDS to the buyback executor to fund SPK buybacks.
+ *         - Transfer USDS to SPARK_LONG_TERM_TREASURY_MULTISIG.
  *         Spark Liquidity Layer:
  *         - Add a Diamond PAU controller to the Spark Liquidity Layer ALM Proxy, carrying SwapAssetFacet.
  * Forum:  https://forum.skyeco.com/t/december-3-2026-proposed-changes-to-spark-for-upcoming-spell/28472
