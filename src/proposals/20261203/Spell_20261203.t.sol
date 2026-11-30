@@ -342,9 +342,27 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         _assertOnlyRoleMember(eth_sllPau_accessControls,      DEFAULT_ADMIN_ROLE, Ethereum.SPARK_PROXY);
         _assertOnlyRoleMember(address(eth_sllPau_rateLimits), DEFAULT_ADMIN_ROLE, Ethereum.SPARK_PROXY);
 
+        // The legacy SLL ALM Proxy is not AccessControlEnumerable, so CONTROLLER is checked with hasRole.
+        bytes32 controllerRole = eth_legacy_almProxy.CONTROLLER();
+
+        assertEq(eth_legacy_almProxy.hasRole(controllerRole, Ethereum.ALM_CONTROLLER),        true);
+        assertEq(eth_legacy_almProxy.hasRole(controllerRole, address(eth_sllPau_controller)), false);
+
+        // No integrations are enabled at deployment.
+        assertEq(eth_sllPau_controller.integrations().length,                                0);
+        assertEq(eth_sllPau_controller.getConfig(BeaconConfig.SWAP_ASSET_INTEGRATION).facet, address(0));
+
         _executeAllPayloadsAndBridges();
 
         _assertEthereumSllPauDeploymentConfig();
+
+        // The spell grants the SLL PAU controller CONTROLLER on the legacy SLL ALM Proxy, alongside the legacy controller.
+        assertEq(eth_legacy_almProxy.hasRole(controllerRole, Ethereum.ALM_CONTROLLER),        true);
+        assertEq(eth_legacy_almProxy.hasRole(controllerRole, address(eth_sllPau_controller)), true);
+
+        // The spell enables SwapAsset as the only integration.
+        assertEq(eth_sllPau_controller.integrations().length,                                1);
+        assertEq(eth_sllPau_controller.getConfig(BeaconConfig.SWAP_ASSET_INTEGRATION).facet, Ethereum.SWAP_ASSET_FACET);
 
         // The spell authorizes the Sky PAS Configurator as a second admin on the SLL PAU.
         address[] memory admins = new address[](2);
@@ -539,6 +557,11 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         bytes32 arbitrumKey = keccak256(abi.encode(eth_legacy_controller.LIMIT_LAYERZERO_TRANSFER(), Ethereum.USDT_OFT, LZ_EID_ARBITRUM));
         bytes32 xlayerKey   = keccak256(abi.encode(eth_legacy_controller.LIMIT_LAYERZERO_TRANSFER(), Ethereum.USDT_OFT, LZ_EID_XLAYER));
 
+        assertEq(takeKey,     0x0335f36b87501deed8fd62dd9d0a4b0c149568bf2a7e3dc2ffb0920a60d5ba46);
+        assertEq(transferKey, 0xe3efee79202351ad64bb73712079e37726f09bcdd2010725adb10a4b569deb93);
+        assertEq(arbitrumKey, 0xba173d875b495d25b0833f1755e783ed5a84785695937e499f2f53ec1e3e1937);
+        assertEq(xlayerKey,   0x6772b00614d0e1404832a92273072240560c99d697675853061745ca6a374793);
+
         _assertUnlimitedRateLimit(Ethereum.ALM_RATE_LIMITS, takeKey);
         _assertUnlimitedRateLimit(Ethereum.ALM_RATE_LIMITS, transferKey);
 
@@ -725,6 +748,28 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_swapAsset_completeKey(Ethereum.USDS, Ethereum.USDT)), 9_000_000e18);
 
         assertEq(eth_usdt.allowance(Ethereum.ALM_PROXY, eth_spUSDTPAU_almProxy), 0);
+    }
+
+    function test_ETHEREUM_swapAsset_completeSwapRandomCaller() external onChain(ChainIdUtils.Ethereum()) {
+        _executeAllPayloadsAndBridges();
+
+        address random = makeAddr("random");
+
+        vm.expectRevert("RateLimits/zero-maxAmount");
+        vm.prank(random);
+        eth_spUSDTPAU_controller.swapAsset_completeSwap(Ethereum.USDT, Ethereum.USDS, 1_000_000e6);
+
+        vm.expectRevert("RateLimits/zero-maxAmount");
+        vm.prank(random);
+        eth_spUSDTPAU_controller.swapAsset_completeSwap(Ethereum.USDS, Ethereum.USDT, 1_000_000e18);
+
+        vm.expectRevert("RateLimits/zero-maxAmount");
+        vm.prank(random);
+        eth_sllPau_controller.swapAsset_completeSwap(Ethereum.USDT, Ethereum.USDS, 1_000_000e6);
+
+        vm.expectRevert("RateLimits/zero-maxAmount");
+        vm.prank(random);
+        eth_sllPau_controller.swapAsset_completeSwap(Ethereum.USDS, Ethereum.USDT, 1_000_000e18);
     }
 
     function test_ETHEREUM_sllPau_grantPASConfigurator() external onChain(ChainIdUtils.Ethereum()) {
@@ -1133,9 +1178,15 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
     /**********************************************************************************************/
 
     function test_XLAYER_sll_layerZeroRecipient() external onChain(ChainIdUtils.XLayer()) {
+        bytes32 layerZeroKey = _xlayerSll_layerZero_transferKey();
+
+        _assertUnlimitedRateLimit(XLayer.ALM_RATE_LIMITS, layerZeroKey);
+
         assertEq(xlayer_legacy_controller.layerZeroRecipients(LZ_EID_ETHEREUM), _toBytes32(Ethereum.ALM_PROXY));
 
         _executeAllPayloadsAndBridges();
+
+        _assertUnlimitedRateLimit(XLayer.ALM_RATE_LIMITS, layerZeroKey);
 
         assertEq(xlayer_legacy_controller.layerZeroRecipients(LZ_EID_ETHEREUM), _toBytes32(eth_spUSDTPAU_almProxy));
 
@@ -1170,6 +1221,8 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         xlayer_legacy_controller.transferTokenLayerZero{ value: fee.nativeFee }(USDT0_OFT_XLAYER, 1_000_000e6, LZ_EID_ETHEREUM);
 
         assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY), 0);
+
+        assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(layerZeroKey), type(uint256).max);
 
         chainData[ChainIdUtils.Ethereum()].domain.selectFork();
 
@@ -2124,6 +2177,12 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
             0,
             0
         );
+        _assertRateLimit(
+            address(eth_spUSDTPAU_rateLimits),
+            ISwapAssetFacet(Ethereum.SWAP_ASSET_FACET).getInitiateSwapRateLimitKey(Ethereum.USDS, Ethereum.ALM_PROXY, address(eth_sllPau_controller), Ethereum.USDT),
+            0,
+            0
+        );
 
         // sUSDS maximum exchange rate: erc4626_setMaxExchangeRate(sUSDS, 1, 1e40).
         assertEq(eth_spUSDTPAU_controller.erc4626_getMaxExchangeRate(Ethereum.SUSDS), 1e40 * eth_spUSDTPAU_controller.erc4626_EXCHANGE_RATE_PRECISION());
@@ -2142,10 +2201,20 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         _assertOnlyRoleMember(address(eth_sllPau_rateLimits), eth_sllPau_rateLimits.CONTROLLER(), address(eth_sllPau_controller));
         _assertOnlyRoleMember(eth_sllPau_accessControls,      ALLOCATOR_ROLE,                     Ethereum.SLL_ADMINISTERED_AGENT);
 
+        // Integrations: none are enabled at deployment, and the spell enables only SwapAsset (asserted in the test).
+
+        assertEq(eth_sllPau_controller.getConfig(BeaconConfig.CCTP_INTEGRATION).facet,           address(0));
+        assertEq(eth_sllPau_controller.getConfig(BeaconConfig.ERC4626_INTEGRATION).facet,        address(0));
+        assertEq(eth_sllPau_controller.getConfig(BeaconConfig.SPARK_VAULT_INTEGRATION).facet,    address(0));
+        assertEq(eth_sllPau_controller.getConfig(BeaconConfig.TRANSFER_ASSET_INTEGRATION).facet, address(0));
+        assertEq(eth_sllPau_controller.getConfig(BeaconConfig.LAYER_ZERO_INTEGRATION).facet,     address(0));
+
         // Rate limits
 
         _assertRateLimit(address(eth_sllPau_rateLimits), _ethSll_swapAsset_initiateKey(Ethereum.USDS, Ethereum.USDT), 10_000_000e18, uint256(200_000_000e18) / 1 days);
         _assertRateLimit(address(eth_sllPau_rateLimits), _ethSll_swapAsset_initiateKey(Ethereum.USDT, Ethereum.USDS), 10_000_000e6,  uint256(200_000_000e6)  / 1 days);
+        _assertRateLimit(address(eth_sllPau_rateLimits), _ethSll_swapAsset_completeKey(Ethereum.USDT, Ethereum.USDS), 0,             0);
+        _assertRateLimit(address(eth_sllPau_rateLimits), _ethSll_swapAsset_completeKey(Ethereum.USDS, Ethereum.USDT), 0,             0);
     }
 
     function _assertEthereumAgents() internal view {
@@ -2349,6 +2418,10 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
     // The facets' pure key getters, so the keys can be read before the spell enables the integrations.
     function _ethSll_swapAsset_initiateKey(address assetOut, address assetIn) internal pure returns (bytes32) {
         return ISwapAssetFacet(Ethereum.SWAP_ASSET_FACET).getInitiateSwapRateLimitKey(assetOut, Ethereum.SPUSDT_PAU_ALM_PROXY, Ethereum.SPUSDT_PAU_CONTROLLER, assetIn);
+    }
+
+    function _ethSll_swapAsset_completeKey(address assetOut, address assetIn) internal pure returns (bytes32) {
+        return ISwapAssetFacet(Ethereum.SWAP_ASSET_FACET).getCompleteSwapRateLimitKey(assetOut, Ethereum.ALM_PROXY, assetIn);
     }
 
     function _ethSpUsdt_swapAsset_completeKey(address assetOut, address assetIn) internal pure returns (bytes32) {
