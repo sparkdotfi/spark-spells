@@ -3486,7 +3486,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         assertEq(IERC20(Ethereum.USDS).balanceOf(ctx.proxy),    usdsBalance  - usdsAmount);
         assertEq(IERC4626(Ethereum.SUSDS).balanceOf(ctx.proxy), susdsBalance + v.susdsShares);
 
-        assertApproxEqAbs(IERC4626(Ethereum.SUSDS).convertToAssets(v.susdsShares), usdsAmount, 1);  // Rounding
+        assertApproxEqAbs(IERC4626(Ethereum.SUSDS).convertToAssets(v.susdsShares), usdsAmount, 2);  // Rounding
     }
 
     function _spUsdtE2ESkipOneDay(uint256 chainId, uint256 shares, uint256 depositAmount) internal returns (uint256 owed) {

@@ -79,9 +79,9 @@ contract SparkEthereum_20261203 is SparkPayloadEthereum {
     bytes32 internal constant LZ_PEER_XLAYER = bytes32(uint256(uint160(XLayer.USDT0_OFT)));
 
     constructor() {
-        // PAYLOAD_ARBITRUM = ;
-        // PAYLOAD_BASE     = ;
-        // PAYLOAD_XLAYER   = ;
+        PAYLOAD_ARBITRUM = 0x33D8C994d2639CA297c62e628D9e771E5f3Ea7a0;
+        PAYLOAD_BASE     = 0xCf18aA67274a8eB2F573D89992D11d1270601f5f;
+        PAYLOAD_XLAYER   = 0x3b574F17DCf1BbEFA5387D40e70113B96f076B22;
     }
 
     function _postExecute() internal override {

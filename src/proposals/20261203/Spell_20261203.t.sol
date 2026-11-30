@@ -3,7 +3,6 @@ pragma solidity ^0.8.34;
 
 import { StdAssertions } from "../../../lib/forge-std/src/StdAssertions.sol";
 import { Vm }            from "../../../lib/forge-std/src/Vm.sol";
-import { console2 }      from "../../../lib/forge-std/src/console2.sol";
 
 import { IERC20 }                   from "../../../lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import { IERC4626 }                 from "../../../lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol";
@@ -275,7 +274,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
     constructor() {
         _spellId   = 20261203;
-        _blockDate = 1795631067;  //Nov-25-2026 06:24:27 PM +UTC
+        _blockDate = 1796064307;  //Nov-30-2026 06:45:07 PM +UTC
     }
 
     function setUp() public override {
@@ -297,6 +296,11 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         }));
 
         chainData[ChainIdUtils.Ethereum()].domain.selectFork();
+
+        chainData[ChainIdUtils.ArbitrumOne()].payload = 0x33D8C994d2639CA297c62e628D9e771E5f3Ea7a0;
+        chainData[ChainIdUtils.Base()].payload        = 0xCf18aA67274a8eB2F573D89992D11d1270601f5f;
+        chainData[ChainIdUtils.Ethereum()].payload    = 0x369179a14F5911DFD5EA84893D39b3BD66dC6e64;
+        chainData[ChainIdUtils.XLayer()].payload      = 0x3b574F17DCf1BbEFA5387D40e70113B96f076B22;
     }
 
     function _skyCoreSpell() internal {
@@ -452,7 +456,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         uint256 vaultBalance = eth_usdt.balanceOf(Ethereum.SPARK_VAULT_V2_SPUSDT);
         uint256 pauBalance   = eth_usdt.balanceOf(eth_spUSDTPAU_almProxy);
 
-        assertEq(vaultBalance, 81_751_150.829624e6);
+        assertEq(vaultBalance, 59_633_848.182746e6);
         assertEq(pauBalance,   0);
 
         // TAKER_ROLE vm.expectRevert for the Ethereum.ALM_PROXY is not asserted because the path is checked
@@ -597,13 +601,13 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         uint256 assetsOutstanding = eth_spUsdt.assetsOutstanding();
 
-        assertEq(assetsOutstanding, 193_040_238.777523e6);
+        assertEq(assetsOutstanding, 205_784_932.399875e6);
 
         uint256 expectedShares = eth_susds.convertToShares(assetsOutstanding * 1e12);
         uint256 sllShares      = eth_susds.balanceOf(Ethereum.ALM_PROXY);
 
-        assertEq(expectedShares,                              172_728_264.360389296369614933e18);
-        assertEq(sllShares,                                   431_418_904.772977443647355485e18);
+        assertEq(expectedShares,                              184_037_624.588759351297059298e18);
+        assertEq(sllShares,                                   421_159_586.561362070616837920e18);
         assertEq(eth_susds.balanceOf(eth_spUSDTPAU_almProxy), 0);
 
         _executeAllPayloadsAndBridges();
@@ -623,7 +627,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         uint256 sharesBefore = eth_susds.balanceOf(eth_spUSDTPAU_almProxy);
 
-        assertEq(sharesBefore,                               172_728_264.360389296369614933e18);
+        assertEq(sharesBefore,                               184_037_624.588759351297059298e18);
         assertEq(eth_usds.balanceOf(eth_spUSDTPAU_almProxy), 0);
 
         // Withdraw 1,000,000 USDS from sUSDS
@@ -953,8 +957,8 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         uint256 assetsOutstanding = eth_spUsdt.assetsOutstanding();
         uint256 sllSusdsShares    = eth_susds.balanceOf(Ethereum.ALM_PROXY);
 
-        assertEq(assetsOutstanding, 193_040_238.777523e6);
-        assertEq(sllSusdsShares,    431_418_904.772977443647355485e18);
+        assertEq(assetsOutstanding, 205_784_932.399875e6);
+        assertEq(sllSusdsShares,    421_159_586.561362070616837920e18);
 
         // Prank as the ALM Relayer Multisig and redeem all of the SLL's sUSDS shares.
         vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
@@ -997,7 +1001,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         vm.stopPrank();
 
         assertEq(eth_usds.balanceOf(Ethereum.ALM_PROXY),      0);
-        assertEq(eth_susds.balanceOf(Ethereum.ALM_PROXY),     431_418_904.772977443647355484e18);
+        assertEq(eth_susds.balanceOf(Ethereum.ALM_PROXY),     421_159_586.561362070616837919e18);
         assertEq(eth_susds.balanceOf(eth_spUSDTPAU_almProxy), 0);
 
         // Execute the mainnet payload it succeeds.
@@ -1005,8 +1009,8 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(payload, payloadAddress);
 
-        assertEq(eth_susds.balanceOf(Ethereum.ALM_PROXY),     258_690_640.412588147277740551e18);
-        assertEq(eth_susds.balanceOf(eth_spUSDTPAU_almProxy), 172_728_264.360389296369614933e18);
+        assertEq(eth_susds.balanceOf(Ethereum.ALM_PROXY),     237_121_961.972602719319778621e18);
+        assertEq(eth_susds.balanceOf(eth_spUSDTPAU_almProxy), 184_037_624.588759351297059298e18);
     }
 
     /**********************************************************************************************/
@@ -1253,7 +1257,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         bytes32 domainKey    = base_sllPau_controller.cctp_getToDomainRateLimitKey(CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM);
         bytes32 aggregateKey = base_sllPau_controller.cctp_toCCTPRateLimitKey();
 
-        _assertRateLimit(Base.PAU_RATE_LIMITS, domainKey, 5_000_000e6, uint256(50_000_000e6) / 1 days);
+        _assertRateLimit(Base.PAU_RATE_LIMITS, domainKey, 7_200_000e6, 833_333_331);  // 72_000_000e6 / 1 days, after two 20% operator bumps from 50_000_000e6 / 1 days
 
         _assertUnlimitedRateLimit(address(base_sllPau_rateLimits), aggregateKey);
 
@@ -1404,10 +1408,10 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         _warpToForkBlock(ChainIdUtils.Ethereum());
 
         assertEq(eth_usdt.balanceOf(user),                1_000_000e6);
-        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)), 81_751_150.829624e6);
+        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)), 59_633_848.182746e6);
 
-        assertEq(eth_spUsdt.totalAssets(),   274_791_389.607147e6);
-        assertEq(eth_spUsdt.totalSupply(),   264_727_444.217203e6);
+        assertEq(eth_spUsdt.totalAssets(),   265_418_780.582621e6);
+        assertEq(eth_spUsdt.totalSupply(),   255_551_932.997507e6);
         assertEq(eth_spUsdt.balanceOf(user), 0);
 
         vm.startPrank(user);
@@ -1416,12 +1420,12 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         vm.stopPrank();
 
         assertEq(eth_usdt.balanceOf(user),                0);
-        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)), 82_751_150.829624e6);
+        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)), 60_633_848.182746e6);
 
-        assertEq(eth_spUsdt.totalAssets(), 275_791_389.607147e6);
-        assertEq(eth_spUsdt.totalSupply(), 265_690_820.269835e6);
+        assertEq(eth_spUsdt.totalAssets(), 266_418_780.582620e6);
+        assertEq(eth_spUsdt.totalSupply(), 256_514_758.357628e6);
 
-        assertEq(eth_spUsdt.balanceOf(user), 963_376.052632e6);
+        assertEq(eth_spUsdt.balanceOf(user), 962_825.360121e6);
 
         // Step 3: User deposits 1_000_000e6 USDT0 to the Arbitrum spUSDT vault
 
@@ -1429,10 +1433,10 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         _warpToForkBlock(ChainIdUtils.ArbitrumOne());
 
         assertEq(arb_usdt0.balanceOf(user),                1_000_000e6);
-        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)), 1_058_239.025688e6);
+        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)), 1_147_532.956766e6);
 
-        assertEq(arb_spUsdt.totalAssets(),   1_060_411.644530e6);
-        assertEq(arb_spUsdt.totalSupply(),   1_047_372.751360e6);
+        assertEq(arb_spUsdt.totalAssets(),   1_150_333.218262e6);
+        assertEq(arb_spUsdt.totalSupply(),   1_135_539.160368e6);
         assertEq(arb_spUsdt.balanceOf(user), 0);
 
         vm.startPrank(user);
@@ -1441,12 +1445,12 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         vm.stopPrank();
 
         assertEq(arb_usdt0.balanceOf(user),                0);
-        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)), 2_058_239.025688e6);
+        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)), 2_147_532.956766e6);
 
-        assertEq(arb_spUsdt.totalAssets(), 2_060_411.644530e6);
-        assertEq(arb_spUsdt.totalSupply(), 2_035_076.683849e6);
+        assertEq(arb_spUsdt.totalAssets(), 2_150_333.218261e6);
+        assertEq(arb_spUsdt.totalSupply(), 2_122_678.488642e6);
 
-        assertEq(arb_spUsdt.balanceOf(user), 987_703.932489e6);
+        assertEq(arb_spUsdt.balanceOf(user), 987_139.328274e6);
 
         // Step 4: User deposits 1_000_000e6 USDT0 to the X Layer spUSDT vault
 
@@ -1454,10 +1458,10 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         _warpToForkBlock(ChainIdUtils.XLayer());
 
         assertEq(xlayer_usdt0.balanceOf(user),                   1_000_000e6);
-        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 4_762_342.392302e6);
+        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 10_000_000e6);
 
-        assertEq(xlayer_spUsdt.totalAssets(),   4_762_686.744768e6);
-        assertEq(xlayer_spUsdt.totalSupply(),   4_706_288.281059e6);
+        assertEq(xlayer_spUsdt.totalAssets(),   14_412_089.347154e6);
+        assertEq(xlayer_spUsdt.totalSupply(),   14_233_284.367030e6);
         assertEq(xlayer_spUsdt.balanceOf(user), 0);
 
         vm.startPrank(user);
@@ -1466,12 +1470,12 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         vm.stopPrank();
 
         assertEq(xlayer_usdt0.balanceOf(user),                   0);
-        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 5_762_342.392302e6);
+        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 11_000_000e6);
 
-        assertEq(xlayer_spUsdt.totalAssets(), 5_762_686.744767e6);
-        assertEq(xlayer_spUsdt.totalSupply(), 5_694_446.548286e6);
+        assertEq(xlayer_spUsdt.totalAssets(), 15_412_089.347154e6);
+        assertEq(xlayer_spUsdt.totalSupply(), 15_220_877.770330e6);
 
-        assertEq(xlayer_spUsdt.balanceOf(user), 988_158.267227e6);
+        assertEq(xlayer_spUsdt.balanceOf(user), 987_593.403300e6);
 
         // Step 5: Ethereum Spark Vaults agent (planner agent) takes 1_000_000e6 USDT out of the Ethereum spUSDT vault
 
@@ -1480,7 +1484,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_sparkVault_takeKey()), 10_000_000e6);
 
-        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)),    82_751_150.829624e6);
+        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)),    60_633_848.182746e6);
         assertEq(eth_usdt.balanceOf(eth_spUSDTPAU_almProxy), 0);
 
         vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
@@ -1497,12 +1501,12 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_sparkVault_takeKey()), 9_000_000e6);
 
-        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)),    81_751_150.829624e6);
+        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)),    59_633_848.182746e6);
         assertEq(eth_usdt.balanceOf(eth_spUSDTPAU_almProxy), 1_000_000e6);
 
         // Taking moves idle liquidity out, it does not change the vault's accounting.
-        assertEq(eth_spUsdt.totalAssets(), 275_791_389.607147e6);
-        assertEq(eth_spUsdt.totalSupply(), 265_690_820.269835e6);
+        assertEq(eth_spUsdt.totalAssets(), 266_418_780.582620e6);
+        assertEq(eth_spUsdt.totalSupply(), 256_514_758.357628e6);
 
         // Step 6: Arbitrum Spark Vaults agent (planner agent) takes 1_000_000e6 USDT0 out of the Arbitrum spUSDT vault
 
@@ -1511,7 +1515,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(arb_spUSDTPAU_rateLimits.getCurrentRateLimit(_arbSpUsdt_sparkVault_takeKey()), 10_000_000e6);
 
-        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)),    2_058_239.025688e6);
+        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)),    2_147_532.956766e6);
         assertEq(arb_usdt0.balanceOf(arb_spUSDTPAU_almProxy), 0);
 
         vm.prank(Arbitrum.ALM_RELAYER_MULTISIG);
@@ -1528,11 +1532,11 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(arb_spUSDTPAU_rateLimits.getCurrentRateLimit(_arbSpUsdt_sparkVault_takeKey()), 9_000_000e6);
 
-        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)),    1_058_239.025688e6);
+        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)),    1_147_532.956766e6);
         assertEq(arb_usdt0.balanceOf(arb_spUSDTPAU_almProxy), 1_000_000e6);
 
-        assertEq(arb_spUsdt.totalAssets(), 2_060_411.644530e6);
-        assertEq(arb_spUsdt.totalSupply(), 2_035_076.683849e6);
+        assertEq(arb_spUsdt.totalAssets(), 2_150_333.218261e6);
+        assertEq(arb_spUsdt.totalSupply(), 2_122_678.488642e6);
 
         // Step 7: Arbitrum Spark Vaults agent (planner agent) bridges 1_000_000e6 USDT0 to the Ethereum spUSDT PAU using
         //         LayerZeroFacet
@@ -1540,7 +1544,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(arb_spUSDTPAU_rateLimits.getCurrentRateLimit(_arbSpUsdt_layerZero_transferKey()), 5_000_000e6);
 
         assertEq(arb_usdt0.balanceOf(arb_spUSDTPAU_almProxy), 1_000_000e6);
-        assertEq(arb_usdt0.totalSupply(),                     1_102_839_331.550136e6);
+        assertEq(arb_usdt0.totalSupply(),                     947_444_272.473123e6);
 
         ( , ILayerZeroFacet.MessagingFee memory fee ) = arb_spUSDTPAU_controller
             .layerZero_quoteTransfer(Arbitrum.USDT_OFT, 1_000_000e6, LZ_EID_ETHEREUM);
@@ -1563,7 +1567,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         // USDT0 is burned on Arbitrum.
         assertEq(arb_usdt0.balanceOf(arb_spUSDTPAU_almProxy), 0);
-        assertEq(arb_usdt0.totalSupply(),                     1_101_839_331.550136e6);
+        assertEq(arb_usdt0.totalSupply(),                     946_444_272.473123e6);
 
         // Step 8: Relay the message to Ethereum
 
@@ -1571,7 +1575,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         _warpToForkBlock(ChainIdUtils.Ethereum());
 
         assertEq(eth_usdt.balanceOf(eth_spUSDTPAU_almProxy), 1_000_000e6);
-        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_719_462_485.408440e6);
+        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_557_994_589.278863e6);
 
         // The message can only be delivered if the Ethereum fork is not ahead of the Arbitrum fork.
         assertLt(ILZEndpointLike(LZ_ENDPOINT).lazyInboundNonce(Ethereum.USDT_OFT, LZ_EID_ARBITRUM, _toBytes32(Arbitrum.USDT_OFT)), sentNonce);
@@ -1584,7 +1588,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         // USDT is released from the OFT adapter on Ethereum.
         assertEq(eth_usdt.balanceOf(eth_spUSDTPAU_almProxy), 2_000_000e6);
-        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_718_462_485.408440e6);
+        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_556_994_589.278863e6);
 
         // Step 9: X Layer SLL relayer (ALM Relayer Multisig) takes 1_000_000e6 USDT0 out of the X Layer spUSDT vault
         //         using the ForeignController
@@ -1594,20 +1598,20 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(_xlayerSll_sparkVault_takeKey()), type(uint256).max);
 
-        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 5_762_342.392302e6);
-        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY),       2_828.911808e6);
+        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 11_000_000e6);
+        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY),       4_408_973.762291e6);
 
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
         xlayer_legacy_controller.takeFromSparkVault(address(xlayer_spUsdt), 1_000_000e6);
 
         assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(_xlayerSll_sparkVault_takeKey()), type(uint256).max);
 
-        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 4_762_342.392302e6);
-        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY),       1_002_828.911808e6);
+        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 10_000_000e6);
+        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY),       5_408_973.762291e6);
 
         // Taking moves idle liquidity out, it does not change the vault's accounting.
-        assertEq(xlayer_spUsdt.totalAssets(), 5_762_686.744767e6);
-        assertEq(xlayer_spUsdt.totalSupply(), 5_694_446.548286e6);
+        assertEq(xlayer_spUsdt.totalAssets(), 15_412_089.347154e6);
+        assertEq(xlayer_spUsdt.totalSupply(), 15_220_877.770330e6);
 
         // Step 10: X Layer SLL relayer (ALM Relayer Multisig) bridges 1_000_000e6 USDT0 to the Ethereum spUSDT PAU
         //          using the ForeignController
@@ -1617,8 +1621,8 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(_xlayerSll_layerZero_transferKey()), type(uint256).max);
 
-        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY), 1_002_828.911808e6);
-        assertEq(xlayer_usdt0.totalSupply(),               142_568_626.357877e6);
+        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY), 5_408_973.762291e6);
+        assertEq(xlayer_usdt0.totalSupply(),               145_414_602.356838e6);
 
         uint256 xlayerFee = _xlayerSll_layerZero_quoteTransfer(1_000_000e6);
 
@@ -1630,8 +1634,8 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(_xlayerSll_layerZero_transferKey()), type(uint256).max);
 
         // USDT0 is burned on X Layer.
-        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY), 2_828.911808e6);
-        assertEq(xlayer_usdt0.totalSupply(),               141_568_626.357877e6);
+        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY), 4_408_973.762291e6);
+        assertEq(xlayer_usdt0.totalSupply(),               144_414_602.356838e6);
 
         // Step 11: Relay the message to Ethereum
 
@@ -1639,7 +1643,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         _warpToForkBlock(ChainIdUtils.Ethereum());
 
         assertEq(eth_usdt.balanceOf(eth_spUSDTPAU_almProxy), 2_000_000e6);
-        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_718_462_485.408440e6);
+        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_556_994_589.278863e6);
 
         // The message can only be delivered if the Ethereum fork is not ahead of the X Layer fork.
         assertLt(ILZEndpointLike(LZ_ENDPOINT).lazyInboundNonce(Ethereum.USDT_OFT, LZ_EID_XLAYER, _toBytes32(USDT0_OFT_XLAYER)), sentNonce);
@@ -1652,7 +1656,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         // USDT is released from the OFT adapter on Ethereum.
         assertEq(eth_usdt.balanceOf(eth_spUSDTPAU_almProxy), 3_000_000e6);
-        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_717_462_485.408440e6);
+        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_555_994_589.278863e6);
 
         // Step 12: SLL agent (planner agent) initiates a swap on the SLL PAU of 3_000_000e18 USDS for 3_000_000e6 USDT,
         //          completed by the spUSDT PAU using SwapAssetFacet
@@ -1702,7 +1706,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         // The spUSDT PAU already holds the sUSDS backing transferred by the spell.
         assertEq(eth_usds.balanceOf(eth_spUSDTPAU_almProxy),  3_000_000e18);
-        assertEq(eth_susds.balanceOf(eth_spUSDTPAU_almProxy), 172_728_264.360389296369614933e18);
+        assertEq(eth_susds.balanceOf(eth_spUSDTPAU_almProxy), 184_037_624.588759351297059298e18);
 
         vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
         IAdministeredAgentLike(Ethereum.PLANNER_ADMINISTERED_AGENT).call(
@@ -1713,7 +1717,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
                     address(eth_spUSDTPAU_controller),
                     abi.encodeCall(
                         IERC4626Controller.erc4626_deposit,
-                        (Ethereum.SUSDS, 3_000_000e18, 2_684_335.640914591022095658e18)
+                        (Ethereum.SUSDS, 3_000_000e18, 2_682_960.639185327564687510e18)
                     )
                 )
             )
@@ -1723,9 +1727,9 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_susds_withdrawKey()), type(uint256).max);
 
         assertEq(eth_usds.balanceOf(eth_spUSDTPAU_almProxy),  0);
-        assertEq(eth_susds.balanceOf(eth_spUSDTPAU_almProxy), 172_728_264.360389296369614933e18 + 2_684_335.640914591022095658e18);
+        assertEq(eth_susds.balanceOf(eth_spUSDTPAU_almProxy), 184_037_624.588759351297059298e18 + 2_682_960.639185327564687510e18);
 
-        assertEq(eth_susds.convertToAssets(2_684_335.640914591022095658e18), 3_000_000e18 - 1);  // Rounding
+        assertEq(eth_susds.convertToAssets(2_682_960.639185327564687510e18), 3_000_000e18 - 2);  // Rounding
 
         // Step 14: Skip 1 day on Ethereum, Arbitrum and X Layer to let sUSDS and all spUSDT vaults accrue yield. A fork
         //          switch does not keep a fork's warped timestamp, so each chain's timestamp is re-applied on every
@@ -1742,7 +1746,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         uint256 arbTimestamp = block.timestamp;
 
-        assertEq(arb_spUsdt.convertToAssets(987_703.932489e6), 1_000_080.986298e6);  // Interest owed to the user on Arbitrum
+        assertEq(arb_spUsdt.convertToAssets(987_139.328274e6), 1_000_080.986298e6);  // Interest owed to the user on Arbitrum
 
         xlayer.selectFork();
         _warpToForkBlock(ChainIdUtils.XLayer());
@@ -1751,13 +1755,13 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         uint256 xlayerTimestamp = block.timestamp;
 
-        assertEq(xlayer_spUsdt.convertToAssets(988_158.267227e6), 1_000_080.986298e6);  // Interest owed to the user on X Layer
+        assertEq(xlayer_spUsdt.convertToAssets(987_593.403300e6), 1_000_080.986298e6);  // Interest owed to the user on X Layer
 
         mainnet.selectFork();
         vm.warp(ethTimestamp);
 
-        assertEq(eth_susds.convertToAssets(2_684_335.640914591022095658e18), 3_000_306.556358256742287388e18);  // Interest accrued
-        assertEq(eth_spUsdt.convertToAssets(963_376.052632e6),               1_000_080.986298e6);               // Interest owed to the user on Ethereum
+        assertEq(eth_susds.convertToAssets(2_682_960.639185327564687510e18), 3_000_306.556358256742287388e18);  // Interest accrued
+        assertEq(eth_spUsdt.convertToAssets(962_825.360121e6),               1_000_080.986298e6);               // Interest owed to the user on Ethereum
 
         // Rate limits fully recharged
         assertEq(eth_sllPau_rateLimits.getCurrentRateLimit(_ethSll_swapAsset_initiateKey(Ethereum.USDS, Ethereum.USDT)),       10_000_000e18);
@@ -1770,7 +1774,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_susds_withdrawKey()), type(uint256).max);
 
         assertEq(eth_usds.balanceOf(eth_spUSDTPAU_almProxy),  0);
-        assertEq(eth_susds.balanceOf(eth_spUSDTPAU_almProxy), 172_728_264.360389296369614933e18 + 2_684_335.640914591022095658e18);
+        assertEq(eth_susds.balanceOf(eth_spUSDTPAU_almProxy), 184_037_624.588759351297059298e18 + 2_682_960.639185327564687510e18);
 
         vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
         IAdministeredAgentLike(Ethereum.PLANNER_ADMINISTERED_AGENT).call(
@@ -1781,7 +1785,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
                     address(eth_spUSDTPAU_controller),
                     abi.encodeCall(
                         IERC4626Controller.erc4626_redeem,
-                        (Ethereum.SUSDS, 2_684_335.640914591022095658e18, 3_000_306.556358256742287388e18)
+                        (Ethereum.SUSDS, 2_682_960.639185327564687510e18, 3_000_306.556358256742287388e18)
                     )
                 )
             )
@@ -1791,7 +1795,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_susds_withdrawKey()), type(uint256).max);
 
         assertEq(eth_usds.balanceOf(eth_spUSDTPAU_almProxy),  3_000_306.556358256742287388e18);
-        assertEq(eth_susds.balanceOf(eth_spUSDTPAU_almProxy), 172_728_264.360389296369614933e18);
+        assertEq(eth_susds.balanceOf(eth_spUSDTPAU_almProxy), 184_037_624.588759351297059298e18);
 
         // Step 16: SLL agent (planner agent) initiates a swap on the SLL PAU of USDT + interest for the USDS + interest,
         //          completed by the spUSDT PAU using SwapAssetFacet
@@ -1842,7 +1846,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_transferAsset_transferKey()), 10_000_000e6);
 
         assertEq(eth_usdt.balanceOf(eth_spUSDTPAU_almProxy), 3_000_306.556358e6);
-        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)),    81_751_150.829624e6);
+        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)),    59_633_848.182746e6);
 
         vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
         IAdministeredAgentLike(Ethereum.PLANNER_ADMINISTERED_AGENT).call(
@@ -1862,7 +1866,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_transferAsset_transferKey()), 10_000_000e6 - 1_000_080.986298e6);
 
         assertEq(eth_usdt.balanceOf(eth_spUSDTPAU_almProxy), 2_000_225.570060e6);
-        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)),    82_751_231.815922e6);
+        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)),    60_633_929.169044e6);
 
         // Step 18: Ethereum Spark Vaults agent (planner agent) bridges 1_000_000e6 USDT + interest to the Arbitrum
         //          spUSDT PAU using LayerZeroFacet
@@ -1870,7 +1874,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_layerZero_transferKey(LZ_EID_ARBITRUM)), 5_000_000e6);
 
         assertEq(eth_usdt.balanceOf(eth_spUSDTPAU_almProxy), 2_000_225.570060e6);
-        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_717_462_485.408440e6);
+        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_555_994_589.278863e6);
 
         ( , fee ) = eth_spUSDTPAU_controller.layerZero_quoteTransfer(Ethereum.USDT_OFT, 1_000_080.986298e6, LZ_EID_ARBITRUM);
 
@@ -1895,7 +1899,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         // USDT is locked in the OFT adapter on Ethereum.
         assertEq(eth_usdt.balanceOf(eth_spUSDTPAU_almProxy), 1_000_144.583762e6);
-        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_718_462_566.394738e6);
+        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_556_994_670.265161e6);
 
         // Step 19: Relay the message to Arbitrum
 
@@ -1903,7 +1907,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         vm.warp(arbTimestamp);
 
         assertEq(arb_usdt0.balanceOf(arb_spUSDTPAU_almProxy), 0);
-        assertEq(arb_usdt0.totalSupply(),                     1_101_839_331.550136e6);
+        assertEq(arb_usdt0.totalSupply(),                     946_444_272.473123e6);
 
         // The message can only be delivered if the Arbitrum fork is not ahead of the Ethereum fork.
         assertLt(ILZEndpointLike(LZ_ENDPOINT).lazyInboundNonce(Arbitrum.USDT_OFT, LZ_EID_ETHEREUM, _toBytes32(Ethereum.USDT_OFT)), sentNonce);
@@ -1916,7 +1920,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         // USDT0 is minted on Arbitrum.
         assertEq(arb_usdt0.balanceOf(arb_spUSDTPAU_almProxy), 1_000_080.986298e6);
-        assertEq(arb_usdt0.totalSupply(),                     1_102_839_412.536434e6);
+        assertEq(arb_usdt0.totalSupply(),                     947_444_353.459421e6);
 
         // Step 20: Arbitrum Spark Vaults agent (planner agent) transfers 1_000_000e6 USDT0 + interest to the Arbitrum
         //          spUSDT vault using TransferAssetFacet
@@ -1924,7 +1928,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(arb_spUSDTPAU_rateLimits.getCurrentRateLimit(_arbSpUsdt_transferAsset_transferKey()), 10_000_000e6);
 
         assertEq(arb_usdt0.balanceOf(arb_spUSDTPAU_almProxy), 1_000_080.986298e6);
-        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)),    1_058_239.025688e6);
+        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)),    1_147_532.956766e6);
 
         vm.prank(Arbitrum.ALM_RELAYER_MULTISIG);
         IAdministeredAgentLike(Arbitrum.PLANNER_ADMINISTERED_AGENT).call(
@@ -1944,7 +1948,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(arb_spUSDTPAU_rateLimits.getCurrentRateLimit(_arbSpUsdt_transferAsset_transferKey()), 10_000_000e6 - 1_000_080.986298e6);
 
         assertEq(arb_usdt0.balanceOf(arb_spUSDTPAU_almProxy), 0);
-        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)),    2_058_320.011986e6);
+        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)),    2_147_613.943064e6);
 
         // Step 21: Ethereum Spark Vaults agent (planner agent) bridges 1_000_000e6 USDT + interest to the X Layer
         //          SLL ALMProxy using LayerZeroFacet
@@ -1955,7 +1959,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_layerZero_transferKey(LZ_EID_XLAYER)), 10_000_000e6);
 
         assertEq(eth_usdt.balanceOf(eth_spUSDTPAU_almProxy), 1_000_144.583762e6);
-        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_718_462_566.394738e6);
+        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_556_994_670.265161e6);
 
         ( , fee ) = eth_spUSDTPAU_controller.layerZero_quoteTransfer(Ethereum.USDT_OFT, 1_000_080.986298e6, LZ_EID_XLAYER);
 
@@ -1980,15 +1984,15 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         // USDT is locked in the OFT adapter on Ethereum.
         assertEq(eth_usdt.balanceOf(eth_spUSDTPAU_almProxy), 63.597464e6);
-        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_719_462_647.381036e6);
+        assertEq(eth_usdt.balanceOf(Ethereum.USDT_OFT),      3_557_994_751.251459e6);
 
         // Step 22: Relay the message to X Layer
 
         xlayer.selectFork();
         vm.warp(xlayerTimestamp);
 
-        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY), 2_828.911808e6);
-        assertEq(xlayer_usdt0.totalSupply(),               141_568_626.357877e6);
+        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY), 4_408_973.762291e6);
+        assertEq(xlayer_usdt0.totalSupply(),               144_414_602.356838e6);
 
         // The message can only be delivered if the X Layer fork is not ahead of the Ethereum fork.
         assertLt(ILZEndpointLike(LZ_ENDPOINT).lazyInboundNonce(USDT0_OFT_XLAYER, LZ_EID_ETHEREUM, _toBytes32(Ethereum.USDT_OFT)), sentNonce);
@@ -2000,24 +2004,24 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         vm.warp(xlayerTimestamp);
 
         // USDT0 is minted on X Layer.
-        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY), 1_002_909.898106e6);
-        assertEq(xlayer_usdt0.totalSupply(),               142_568_707.344175e6);
+        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY), 5_409_054.748589e6);
+        assertEq(xlayer_usdt0.totalSupply(),               145_414_683.343136e6);
 
         // Step 23: X Layer SLL relayer (ALM Relayer Multisig) transfers 1_000_000e6 USDT0 + interest to the X Layer
         //          spUSDT vault using the ForeignController
 
         assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(_xlayerSll_transferAsset_transferKey()), type(uint256).max);
 
-        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY),       1_002_909.898106e6);
-        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 4_762_342.392302e6);
+        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY),       5_409_054.748589e6);
+        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 10_000_000e6);
 
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
         xlayer_legacy_controller.transferAsset(XLayer.USDT0, address(xlayer_spUsdt), 1_000_080.986298e6);  // Interest owed to the user on X Layer
 
         assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(_xlayerSll_transferAsset_transferKey()), type(uint256).max);
 
-        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY),       2_828.911808e6);
-        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 5_762_423.378600e6);
+        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY),       4_408_973.762291e6);
+        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 11_000_080.986298e6);
 
         // Step 24: User redeems their Ethereum spUSDT deposit and receives the 1_000_000e6 USDT + interest
 
@@ -2025,20 +2029,20 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         vm.warp(ethTimestamp);
 
         assertEq(eth_usdt.balanceOf(user),                0);
-        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)), 82_751_231.815922e6);
+        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)), 60_633_929.169044e6);
 
-        assertEq(eth_spUsdt.totalAssets(),   275_813_724.931102e6);
-        assertEq(eth_spUsdt.totalSupply(),   265_690_820.269835e6);
-        assertEq(eth_spUsdt.balanceOf(user), 963_376.052632e6);
+        assertEq(eth_spUsdt.totalAssets(),   266_440_356.853658e6);
+        assertEq(eth_spUsdt.totalSupply(),   256_514_758.357628e6);
+        assertEq(eth_spUsdt.balanceOf(user), 962_825.360121e6);
 
         vm.prank(user);
-        eth_spUsdt.redeem(963_376.052632e6, user, user);
+        eth_spUsdt.redeem(962_825.360121e6, user, user);
 
         assertEq(eth_usdt.balanceOf(user),                1_000_080.986298e6);
-        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)), 81_751_150.829624e6);
+        assertEq(eth_usdt.balanceOf(address(eth_spUsdt)), 59_633_848.182746e6);
 
-        assertEq(eth_spUsdt.totalAssets(),   274_813_643.944803e6);
-        assertEq(eth_spUsdt.totalSupply(),   264_727_444.217203e6);
+        assertEq(eth_spUsdt.totalAssets(),   265_440_275.867360e6);
+        assertEq(eth_spUsdt.totalSupply(),   255_551_932.997507e6);
         assertEq(eth_spUsdt.balanceOf(user), 0);
 
         // Step 25: User redeems their Arbitrum spUSDT deposit and receives the 1_000_000e6 USDT0 + interest
@@ -2047,20 +2051,20 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         vm.warp(arbTimestamp);
 
         assertEq(arb_usdt0.balanceOf(user),                0);
-        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)), 2_058_320.011986e6);
+        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)), 2_147_613.943064e6);
 
-        assertEq(arb_spUsdt.totalAssets(),   2_060_578.509643e6);
-        assertEq(arb_spUsdt.totalSupply(),   2_035_076.683849e6);
-        assertEq(arb_spUsdt.balanceOf(user), 987_703.932489e6);
+        assertEq(arb_spUsdt.totalAssets(),   2_150_507.365790e6);
+        assertEq(arb_spUsdt.totalSupply(),   2_122_678.488642e6);
+        assertEq(arb_spUsdt.balanceOf(user), 987_139.328274e6);
 
         vm.prank(user);
-        arb_spUsdt.redeem(987_703.932489e6, user, user);
+        arb_spUsdt.redeem(987_139.328274e6, user, user);
 
         assertEq(arb_usdt0.balanceOf(user),                1_000_080.986298e6);
-        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)), 1_058_239.025688e6);
+        assertEq(arb_usdt0.balanceOf(address(arb_spUsdt)), 1_147_532.956766e6);
 
-        assertEq(arb_spUsdt.totalAssets(),   1_060_497.523344e6);
-        assertEq(arb_spUsdt.totalSupply(),   1_047_372.751360e6);
+        assertEq(arb_spUsdt.totalAssets(),   1_150_426.379492e6);
+        assertEq(arb_spUsdt.totalSupply(),   1_135_539.160368e6);
         assertEq(arb_spUsdt.balanceOf(user), 0);
 
         // Step 26: User redeems their X Layer spUSDT deposit and receives the 1_000_000e6 USDT0 + interest
@@ -2069,25 +2073,25 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         vm.warp(xlayerTimestamp);
 
         assertEq(xlayer_usdt0.balanceOf(user),                   0);
-        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 5_762_423.378600e6);
+        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 11_000_080.986298e6);
 
-        assertEq(xlayer_spUsdt.totalAssets(),   5_763_153.443439e6);
-        assertEq(xlayer_spUsdt.totalSupply(),   5_694_446.548286e6);
-        assertEq(xlayer_spUsdt.balanceOf(user), 988_158.267227e6);
+        assertEq(xlayer_spUsdt.totalAssets(),   15_413_337.515231e6);
+        assertEq(xlayer_spUsdt.totalSupply(),   15_220_877.770330e6);
+        assertEq(xlayer_spUsdt.balanceOf(user), 987_593.403300e6);
 
         vm.prank(user);
-        xlayer_spUsdt.redeem(988_158.267227e6, user, user);
+        xlayer_spUsdt.redeem(987_593.403300e6, user, user);
 
         assertEq(xlayer_usdt0.balanceOf(user),                   1_000_080.986298e6);
-        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 4_762_342.392302e6);
+        assertEq(xlayer_usdt0.balanceOf(address(xlayer_spUsdt)), 10_000_000e6);
 
-        assertEq(xlayer_spUsdt.totalAssets(),   4_763_072.457141e6);
-        assertEq(xlayer_spUsdt.totalSupply(),   4_706_288.281059e6);
+        assertEq(xlayer_spUsdt.totalAssets(),   14_413_256.528932e6);
+        assertEq(xlayer_spUsdt.totalSupply(),   14_233_284.367030e6);
         assertEq(xlayer_spUsdt.balanceOf(user), 0);
 
         // The sUSDS yield above the spUSDT VSR and the USDS swap dust on Ethereum, nothing on Arbitrum, and the X Layer
         // SLL ALMProxy is back to its pre-flow balance.
-        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY), 2_828.911808e6);
+        assertEq(xlayer_usdt0.balanceOf(XLayer.ALM_PROXY), 4_408_973.762291e6);
 
         arbitrum.selectFork();
 
@@ -2551,6 +2555,11 @@ contract SparkEthereum_20261203_SparklendTests is SparklendTests {
         super.setUp();
 
         _skyCoreSpell();
+
+        chainData[ChainIdUtils.ArbitrumOne()].payload = 0x33D8C994d2639CA297c62e628D9e771E5f3Ea7a0;
+        chainData[ChainIdUtils.Base()].payload        = 0xCf18aA67274a8eB2F573D89992D11d1270601f5f;
+        chainData[ChainIdUtils.Ethereum()].payload    = 0x369179a14F5911DFD5EA84893D39b3BD66dC6e64;
+        chainData[ChainIdUtils.XLayer()].payload      = 0x3b574F17DCf1BbEFA5387D40e70113B96f076B22;
     }
 
     function _skyCoreSpell() internal {
@@ -2563,7 +2572,7 @@ contract SparkEthereum_20261203_SparklendTests is SparklendTests {
 
     constructor() {
         _spellId   = 20261203;
-        _blockDate = 1795631067;  //Nov-25-2026 06:24:27 PM +UTC
+        _blockDate = 1796064307;  //Nov-30-2026 06:45:07 PM +UTC
     }
 
 }
@@ -2579,6 +2588,11 @@ contract SparkEthereum_20261203_SpellTests is SpellTests {
         super.setUp();
 
         _skyCoreSpell();
+
+        chainData[ChainIdUtils.ArbitrumOne()].payload = 0x33D8C994d2639CA297c62e628D9e771E5f3Ea7a0;
+        chainData[ChainIdUtils.Base()].payload        = 0xCf18aA67274a8eB2F573D89992D11d1270601f5f;
+        chainData[ChainIdUtils.Ethereum()].payload    = 0x369179a14F5911DFD5EA84893D39b3BD66dC6e64;
+        chainData[ChainIdUtils.XLayer()].payload      = 0x3b574F17DCf1BbEFA5387D40e70113B96f076B22;
     }
 
     function _skyCoreSpell() internal {
@@ -2591,7 +2605,7 @@ contract SparkEthereum_20261203_SpellTests is SpellTests {
 
     constructor() {
         _spellId   = 20261203;
-        _blockDate = 1795631067;  //Nov-25-2026 06:24:27 PM +UTC
+        _blockDate = 1796064307;  //Nov-30-2026 06:45:07 PM +UTC
     }
 
     function test_ETHEREUM_sparkTreasury_buyback() external onChain(ChainIdUtils.Ethereum()) {
