@@ -32,9 +32,9 @@ interface ISparkVaultLike {
 /**
  * @title  December 3, 2026 Spark Arbitrum One Proposal
  * @author Phoenix Labs
- * @notice Spark Savings - Move spUSDT onto its own Diamond PAU and send its USDT0 back to the Ethereum spUSDT PAU.
+ * @notice Spark Savings - Move spUSDT onto its own Diamond PAU.
  * Forum:  https://forum.skyeco.com/t/december-3-2026-proposed-changes-to-spark-for-upcoming-spell/28472
- * Vote:   TBD
+ * Vote:   https://snapshot.org/#/s:sparkfi.eth/proposal/0x288d28415e2528df44c1fe7fecc4df6a44c839b0f62045a62aaee35281495f20
  */
 contract SparkArbitrumOne_20261203 is SparkPayloadArbitrumOne {
 

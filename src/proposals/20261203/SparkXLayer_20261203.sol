@@ -12,7 +12,7 @@ import { ForeignController } from "../../../lib/spark-alm-controller/src/Foreign
  * @notice Spark Savings:
  *         - Point spUSDT's LayerZero route to Ethereum at the Ethereum spUSDT PAU.
  * Forum:  https://forum.skyeco.com/t/december-3-2026-proposed-changes-to-spark-for-upcoming-spell/28472
- * Vote:   TBD
+ * Vote:   https://snapshot.org/#/s:sparkfi.eth/proposal/0x097831cb52e6a9287a0d9f47b21de99b194d0846320585f7f29d4a35a2dd29a1
  */
 contract SparkXLayer_20261203 {
 

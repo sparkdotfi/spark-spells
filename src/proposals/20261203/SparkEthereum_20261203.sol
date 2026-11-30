@@ -58,7 +58,8 @@ interface ISparkVaultLike {
  *         Spark Liquidity Layer:
  *         - Add a Diamond PAU controller to the Spark Liquidity Layer ALM Proxy, carrying SwapAssetFacet.
  * Forum:  https://forum.skyeco.com/t/december-3-2026-proposed-changes-to-spark-for-upcoming-spell/28472
- * Vote:   TBD
+ * Vote:   https://snapshot.org/#/s:sparkfi.eth/proposal/0x3cbcaa49797502d27203d7c9c07091a20949a50ec98413440cd40a2de9e8eaf2
+ *         https://snapshot.org/#/s:sparkfi.eth/proposal/0xe06fa91d24ed8062f5295073697c01613020b4d4eeb36c0f6c995530a94c5206
  */
 contract SparkEthereum_20261203 is SparkPayloadEthereum {
 
@@ -70,6 +71,7 @@ contract SparkEthereum_20261203 is SparkPayloadEthereum {
     address internal constant SKY_PAS_CONFIGURATOR = 0xb7E61Df6CAb0A51E9A5dab1A7DD3f942dDe5b929;
 
     uint256 internal constant USDS_SPK_BUYBACK_AMOUNT = 2_681_519e18;
+    uint256 internal constant USDS_TRANSFER_AMOUNT    = 5_000_000e18;
 
     bytes32 internal constant LZ_PEER_XLAYER = bytes32(uint256(uint160(XLayer.USDT0_OFT)));
 
@@ -172,6 +174,9 @@ contract SparkEthereum_20261203 is SparkPayloadEthereum {
         // 7.3 Authorize the Sky PAS Configurator on the SLL PAU.
         IAccessControlsLike(Ethereum.SLL_PAU_ACCESS_CONTROLS).grantRole(DEFAULT_ADMIN_ROLE, SKY_PAS_CONFIGURATOR);
         IAccessControlsLike(Ethereum.SLL_PAU_RATE_LIMITS).grantRole(DEFAULT_ADMIN_ROLE,     SKY_PAS_CONFIGURATOR);
+
+        // Transfer USDS to SPARK_LONG_TERM_TREASURY_MULTISIG
+        IERC20(Ethereum.USDS).transfer(Ethereum.SPARK_LONG_TERM_TREASURY_MULTISIG, USDS_TRANSFER_AMOUNT);
     }
 
 }

@@ -27,7 +27,7 @@ interface IRateLimitsLike {
  * @author Phoenix Labs
  * @notice Spark Liquidity Layer - Raise the CCTP V2 rate limit for USDC sent from Base to Ethereum.
  * Forum:  https://forum.skyeco.com/t/december-3-2026-proposed-changes-to-spark-for-upcoming-spell/28472
- * Vote:   TBD
+ * Vote:   https://snapshot.org/#/s:sparkfi.eth/proposal/0xabde0f78f58d6c910c0160507680abf9ced827e5f6dea9bc6a227b1d677c9a1f
  */
 contract SparkBase_20261203 is SparkPayloadBase {
 

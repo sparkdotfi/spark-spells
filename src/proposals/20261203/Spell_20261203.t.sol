@@ -2573,6 +2573,7 @@ contract SparkEthereum_20261203_SpellTests is SpellTests {
     using DomainHelpers for Domain;
 
     uint256 internal constant USDS_SPK_BUYBACK_AMOUNT = 2_681_519e18;
+    uint256 internal constant USDS_TRANSFER_AMOUNT    = 5_000_000e18;
 
     function setUp() public override {
         super.setUp();
@@ -2596,16 +2597,19 @@ contract SparkEthereum_20261203_SpellTests is SpellTests {
     function test_ETHEREUM_sparkTreasury_buyback() external onChain(ChainIdUtils.Ethereum()) {
         IERC20 usds = IERC20(Ethereum.USDS);
 
-        uint256 sparkProxyBalanceBefore  = usds.balanceOf(Ethereum.SPARK_PROXY);
-        uint256 opsMultisigBalanceBefore = usds.balanceOf(Ethereum.ALM_OPS_MULTISIG);
+        uint256 opsMultisigBalanceBefore           = usds.balanceOf(Ethereum.ALM_OPS_MULTISIG);
+        uint256 sparkLongTermTreasuryBalanceBefore = usds.balanceOf(Ethereum.SPARK_LONG_TERM_TREASURY_MULTISIG);
+        uint256 sparkProxyBalanceBefore            = usds.balanceOf(Ethereum.SPARK_PROXY);
 
-        assertEq(sparkProxyBalanceBefore,  52_273_193.205806286854722044e18);
-        assertEq(opsMultisigBalanceBefore, 552_142.342558330054342171e18);
+        assertEq(opsMultisigBalanceBefore,           552_142.342558330054342171e18);
+        assertEq(sparkLongTermTreasuryBalanceBefore, 0);
+        assertEq(sparkProxyBalanceBefore,            52_273_193.205806286854722044e18);
 
         _executeAllPayloadsAndBridges();
 
-        assertEq(usds.balanceOf(Ethereum.SPARK_PROXY),      sparkProxyBalanceBefore  - USDS_SPK_BUYBACK_AMOUNT);
+        assertEq(usds.balanceOf(Ethereum.SPARK_PROXY),      sparkProxyBalanceBefore  - USDS_SPK_BUYBACK_AMOUNT - USDS_TRANSFER_AMOUNT);
         assertEq(usds.balanceOf(Ethereum.ALM_OPS_MULTISIG), opsMultisigBalanceBefore + USDS_SPK_BUYBACK_AMOUNT);
+        assertEq(usds.balanceOf(Ethereum.SPARK_LONG_TERM_TREASURY_MULTISIG), sparkLongTermTreasuryBalanceBefore + USDS_TRANSFER_AMOUNT);
     }
 
 }
