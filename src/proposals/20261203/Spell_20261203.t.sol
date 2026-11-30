@@ -2425,7 +2425,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
     }
 
     function _ethSll_swapAsset_completeKey(address assetOut, address assetIn) internal pure returns (bytes32) {
-        return ISwapAssetFacet(Ethereum.SWAP_ASSET_FACET).getCompleteSwapRateLimitKey(assetOut, Ethereum.ALM_PROXY, assetIn);
+        return ISwapAssetFacet(Ethereum.SWAP_ASSET_FACET).getCompleteSwapRateLimitKey(assetOut, Ethereum.SPUSDT_PAU_ALM_PROXY, assetIn);
     }
 
     function _ethSpUsdt_swapAsset_completeKey(address assetOut, address assetIn) internal pure returns (bytes32) {
