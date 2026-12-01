@@ -170,12 +170,8 @@ abstract contract SpellRunner is Test {
         chainData[ChainIdUtils.Robinhood()].executor   = IExecutor(Robinhood.SPARK_EXECUTOR);
         chainData[ChainIdUtils.XLayer()].executor      = IExecutor(XLayer.SPARK_EXECUTOR);
 
-        chainData[ChainIdUtils.Ethereum()].bridges.push(
-            LZBridgeTesting.createLZBridge(
-                chainData[ChainIdUtils.ArbitrumOne()].domain,
-                chainData[ChainIdUtils.Ethereum()].domain
-            )
-        );
+        // Bridges are registered under the foreign chain, always with Ethereum as `source`. Each bridge relays in
+        // both directions, so use `_getBridge` and relay to destination (from Ethereum) or to source (to Ethereum).
 
         // Arbitrum One
         chainData[ChainIdUtils.ArbitrumOne()].bridges.push(
@@ -298,7 +294,7 @@ abstract contract SpellRunner is Test {
         );
 
         // Constructed manually because LZBridgeTesting.createLZBridge does not support the
-        // xlayer chain alias. Used by the Ethereum -> XLayer USDT0 E2E test.
+        // xlayer chain alias. Used by the USDT0 tests in both directions.
         chainData[ChainIdUtils.XLayer()].bridges.push(
             LZBridgeTesting.init(Bridge({
                 bridgeType:                     BridgeType.LZ,
@@ -318,6 +314,17 @@ abstract contract SpellRunner is Test {
                 chainData[ChainIdUtils.XLayer()].domain
             )
         );
+    }
+
+    /// @dev Returns the bridge of the given type between Ethereum (`source`) and `chainId` (`destination`).
+    function _getBridge(uint256 chainId, BridgeType bridgeType) internal view returns (Bridge storage) {
+        Bridge[] storage bridges = chainData[chainId].bridges;
+
+        for (uint256 i = 0; i < bridges.length; ++i) {
+            if (bridges[i].bridgeType == bridgeType) return bridges[i];
+        }
+
+        revert("SpellRunner/bridge-not-found");
     }
 
     function _deployPayload(uint256 chainId) internal onChain(chainId) returns (address) {
