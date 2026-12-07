@@ -451,6 +451,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
     address internal constant NEW_MORPHO_VAULT_V2_USDT = 0xb0c424116172B55CbB6dD3136F5989F7959e5B91;
 
+    address internal constant SENTORA_PYUSD_VAULT = 0x5c0896de1d85AeEb77731f16f2cAfB3133947316;
     address internal constant SENTORA_RLUSD_VAULT = 0xFC8C624B6080a0a780583799f2A862DE936F6E22;
 
     // > bc -l <<< 'scale=27; e( l(1.1)/(60 * 60 * 24 * 365) )'
@@ -463,6 +464,10 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     // Latest mainnet timestamp seen by the cross-chain E2E steps. Switching forks can move the
     // mainnet clock backwards (#91), which underflows `block.timestamp - lastUpdated` in RateLimits.
     uint256 internal _lastMainnetTimestamp;
+
+    // Latest timestamp seen per domain by the cross-chain E2E steps: parallel tests share each fork's clock, so a fork
+    // switch can read a timestamp below a rate limit's `lastUpdated` set earlier in the same test (#91 on the domains).
+    mapping(uint256 chainId => uint256 timestamp) internal _lastDomainTimestamp;
 
     mapping(uint256 chainId => uint256 timestamp) internal _spUsdtPauE2ETimestamp;
 
@@ -2477,6 +2482,12 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         _lastMainnetTimestamp = block.timestamp;
     }
 
+    function _syncDomainTimestamp(uint256 chainId) internal {
+        if (block.timestamp < _lastDomainTimestamp[chainId]) vm.warp(_lastDomainTimestamp[chainId]);
+
+        _lastDomainTimestamp[chainId] = block.timestamp;
+    }
+
     function _increasedRateLimit(IRateLimits rateLimits, bytes32 key, uint256 limitBefore, uint256 amount)
         internal view returns (uint256)
     {
@@ -2581,6 +2592,8 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         chainData[domainId].domain.selectFork();
 
+        _syncDomainTimestamp(domainId);
+
         SparkLiquidityLayerContext memory ctx = _getSparkLiquidityLayerContext();
 
         address domainAlmProxy = address(ctx.proxy);
@@ -2622,6 +2635,8 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         }
 
         chainData[domainId].domain.selectFork();
+
+        _syncDomainTimestamp(domainId);
 
         SparkLiquidityLayerContext memory ctx = _getSparkLiquidityLayerContext();
 
@@ -2696,6 +2711,8 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         }
 
         chainData[domainId].domain.selectFork();
+
+        _syncDomainTimestamp(domainId);
 
         IERC20 usdc = IERC20(Ethereum.USDC);
 
@@ -2776,6 +2793,8 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         chainData[domainId].domain.selectFork();
 
+        _syncDomainTimestamp(domainId);
+
         IERC20 usdc = IERC20(Ethereum.USDC);
 
         SLLPAUContext memory ctx = _getSLLPAUContext(domainId, isPostExecution);
@@ -2787,6 +2806,8 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         assertEq(domainUsdc.balanceOf(domainAlmProxy), domainUsdcProxyBalance);
 
         skip(1 days);  // Skip 1 day to allow for the rate limit to be refilled
+
+        _syncDomainTimestamp(domainId);
 
         IRateLimits rateLimits = IRateLimits(IPAUControllerLike(controller).rateLimits());
 
@@ -3626,17 +3647,11 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
             _depositAndWithdrawFromPSM3(1_000_000e6, domainChainId, legacyDomainController);
 
-            if (
-                domainChainId == ChainIdUtils.ArbitrumOne() ||
-                (isPostExecution && domainChainId == ChainIdUtils.Base())
-            ) {
-                address pauController = _getSLLPAUContext(domainChainId, isPostExecution).controller;
+            // Circle paused CCTP V1 on 2026-12-01, so USDC only returns to Ethereum through the Diamond PAUs' CCTP V2
+            // route; the legacy controllers' V1 route can no longer send.
+            address pauController = _getSLLPAUContext(domainChainId, isPostExecution).controller;
 
-                _bridgeUSDCToMainnet(500_000e6,     domainChainId, legacyDomainController);
-                _bridgeUSDCToMainnet_pau(500_000e6, domainChainId, pauController, isPostExecution);
-            } else {
-                _bridgeUSDCToMainnet(1_000_000e6, domainChainId, legacyDomainController);
-            }
+            _bridgeUSDCToMainnet_pau(1_000_000e6, domainChainId, pauController, isPostExecution);
 
             _swapUSDCToUSDSAndBurn(1_000_000e6, legacyMainnetController);
 
@@ -3821,15 +3836,24 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         }
 
         else if (integration.category == Category.CCTP) {
-            console2.log("Running SLL E2E test for", integration.label);
+            // Circle paused CCTP V1 on 2026-12-01: the legacy Base and Arbitrum controllers can no longer send USDC,
+            // so their keys are only accounted for.
+            if (ctx.controller == Arbitrum.ALM_CONTROLLER || ctx.controller == Base.ALM_CONTROLLER) {
+                console2.log("NOT running SLL E2E test for", integration.label, "(CCTP V1 paused)");
 
-            usedRateLimitKeys = _testCCTPIntegration(CCTPE2ETestParams({
-                ctx:            ctx,
-                cctp:           integration.integration,
-                transferAmount: 20_000_000e6,
-                transferKey:    integration.entryId,
-                cctpId:         abi.decode(integration.extraData, (uint32))
-            }));
+                usedRateLimitKeys = new bytes32[](1);
+                usedRateLimitKeys[0] = integration.entryId;
+            } else {
+                console2.log("Running SLL E2E test for", integration.label);
+
+                usedRateLimitKeys = _testCCTPIntegration(CCTPE2ETestParams({
+                    ctx:            ctx,
+                    cctp:           integration.integration,
+                    transferAmount: 20_000_000e6,
+                    transferKey:    integration.entryId,
+                    cctpId:         abi.decode(integration.extraData, (uint32))
+                }));
+            }
         }
 
         else if (integration.category == Category.UNISWAP_V4_LP) {
@@ -4244,21 +4268,21 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     function _getPostExecutionIntegrationsMainnet(
         SLLIntegration[] memory integrations
     ) internal view returns (SLLIntegration[] memory newIntegrations) {
-        // The 2026-12-03 spell moves spUSDT onto its own PAU: it zeroes the spUSDT take and USDT transfer keys and the
-        // USDT0 LayerZero routes to Arbitrum and X Layer on the Spark Liquidity Layer.
-        newIntegrations = new SLLIntegration[](integrations.length - 3);
+        // The 2026-12-17 spell moves spUSDC onto its own PAU (it zeroes the spUSDC take and USDC transfer keys on the
+        // Spark Liquidity Layer) and onboards the Sentora x Spark PYUSD vault.
+        // The 2026-12-03 spell (spUSDT take and USDT transfer keys, USDT0 LayerZero routes) is pending on-chain; its
+        // removals move to the pre-execution list once it executes.
+        newIntegrations = new SLLIntegration[](integrations.length);
 
         uint256 index;
 
         for (uint256 i = 0; i < integrations.length; ++i) {
-            if (
-                _isEqual(integrations[i].label, "SPARK_VAULT_V2-SPUSDT")             ||
-                _isEqual(integrations[i].label, "LAYERZERO_TRANSFER-USDT0_ARBITRUM") ||
-                _isEqual(integrations[i].label, "LAYERZERO_TRANSFER-USDT0_XLAYER")
-            ) continue;
+            if (_isEqual(integrations[i].label, "SPARK_VAULT_V2-SPUSDC")) continue;
 
             newIntegrations[index++] = integrations[i];
         }
+
+        newIntegrations[index] = _createERC4626Integration("ERC4626-SENTORA_PYUSD", SENTORA_PYUSD_VAULT);
     }
 
     function _getPostExecutionIntegrationsBase(
@@ -4274,19 +4298,13 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     function _getPostExecutionIntegrationsArbitrumOne(
         SLLIntegration[] memory integrations
     ) internal view returns (SLLIntegration[] memory newIntegrations) {
-        // The 2026-12-03 spell moves spUSDT onto its own PAU: it zeroes the spUSDT take and USDT0 transfer keys and the
-        // USDT0 LayerZero route to Ethereum on the Spark Liquidity Layer.
-        newIntegrations = new SLLIntegration[](integrations.length - 2);
-
-        uint256 index;
+        // The 2026-12-17 spell only changes existing keys on Arbitrum (PSM3 USDC withdraw to unlimited).
+        // The 2026-12-03 spell (spUSDT take and USDT0 transfer keys, USDT0 LayerZero route to Ethereum) is pending
+        // on-chain; its removals move to the pre-execution list once it executes.
+        newIntegrations = new SLLIntegration[](integrations.length);
 
         for (uint256 i = 0; i < integrations.length; ++i) {
-            if (
-                _isEqual(integrations[i].label, "SPARK_VAULT_V2-SPUSDT") ||
-                _isEqual(integrations[i].label, "LAYERZERO_TRANSFER-USDT0_ETHEREUM")
-            ) continue;
-
-            newIntegrations[index++] = integrations[i];
+            newIntegrations[i] = integrations[i];
         }
     }
 
