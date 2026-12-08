@@ -21,6 +21,8 @@ import { CCTPForwarder } from "../../../lib/xchain-helpers/src/forwarders/CCTPFo
  *         Spark Liquidity Layer:
  *         - Raise the spUSDC PAU CCTP V2 rate limit for USDC sent from X Layer to Ethereum.
  * Forum:  https://forum.skyeco.com/t/december-17-2026-proposed-changes-to-spark-for-upcoming-spell/28579
+ * Vote:   https://snapshot.org/#/s:sparkfi.eth/proposal/0xc848da9724b9d9b50d45c19b4318a7ae3d93df11d98582a01816c1e941d4d110
+ *         https://snapshot.org/#/s:sparkfi.eth/proposal/0x6cad20c4cc1a8fe87ed4515129b95052f6e182769ce7a7d1319d03ff24944d96
  */
 contract SparkXLayer_20261217 {
 

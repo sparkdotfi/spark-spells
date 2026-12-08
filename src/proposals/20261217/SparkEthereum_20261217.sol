@@ -77,6 +77,11 @@ interface ISPKLike {
  *         - Transfer the January 2027 grants to the Spark Foundation and the Spark Assets Foundation.
  *         - Burn the SPK bought back with Spark revenue.
  * Forum:  https://forum.skyeco.com/t/december-17-2026-proposed-changes-to-spark-for-upcoming-spell/28579
+ * Vote:   https://snapshot.org/#/s:sparkfi.eth/proposal/0x7e407135aaa052e3dfcc7118c2143e8b3213d7a3573f771fe25ff0a2f440ef2d
+ *         https://snapshot.org/#/s:sparkfi.eth/proposal/0x285a8884fc97fa298a737d9accad994251e755022cbf314a0668290a625ea99e
+ *         https://snapshot.org/#/s:sparkfi.eth/proposal/0x6cad20c4cc1a8fe87ed4515129b95052f6e182769ce7a7d1319d03ff24944d96
+ *         https://snapshot.org/#/s:sparkfi.eth/proposal/0xd06c7059144dce1581c88d825c25c31f27f3f797885014eee10fa85e7330b36e
+ *         https://snapshot.org/#/s:sparkfi.eth/proposal/0xf3ab62d405c6dd910e89f6b30d8c863ca2a3974d0c6b44326a4e1992a47a34f7
  */
 contract SparkEthereum_20261217 is SparkPayloadEthereum {
 

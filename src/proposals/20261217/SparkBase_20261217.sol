@@ -22,6 +22,8 @@ import { SparkPayloadBase } from "../../SparkPayloadBase.sol";
  *         - Remove the rate limit on PSM3 USDC withdrawals.
  *         - Raise the CCTP V2 rate limit for USDC sent from Base to Ethereum.
  * Forum:  https://forum.skyeco.com/t/december-17-2026-proposed-changes-to-spark-for-upcoming-spell/28579
+ * Vote:   https://snapshot.org/#/s:sparkfi.eth/proposal/0x6cad20c4cc1a8fe87ed4515129b95052f6e182769ce7a7d1319d03ff24944d96
+ *         https://snapshot.org/#/s:sparkfi.eth/proposal/0x085d490f49773f84aea89b20e8842670989b6e8a47abc7a4ec1054c860b46b78
  */
 contract SparkBase_20261217 is SparkPayloadBase {
 

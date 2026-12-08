@@ -27,6 +27,8 @@ import { SparkPayloadArbitrumOne } from "../../SparkPayloadArbitrumOne.sol";
  *         Spark Liquidity Layer:
  *         - Remove the rate limit on PSM3 USDC withdrawals and raise the CCTP V2 route to Ethereum.
  * Forum:  https://forum.skyeco.com/t/december-17-2026-proposed-changes-to-spark-for-upcoming-spell/28579
+ * Vote:   https://snapshot.org/#/s:sparkfi.eth/proposal/0x285a8884fc97fa298a737d9accad994251e755022cbf314a0668290a625ea99e
+ *         https://snapshot.org/#/s:sparkfi.eth/proposal/0x6cad20c4cc1a8fe87ed4515129b95052f6e182769ce7a7d1319d03ff24944d96
  */
 contract SparkArbitrumOne_20261217 is SparkPayloadArbitrumOne {
 
