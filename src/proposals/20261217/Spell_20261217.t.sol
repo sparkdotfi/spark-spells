@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0
 pragma solidity ^0.8.34;
 
-import { Vm }      from "../../../lib/forge-std/src/Vm.sol";
+import { Vm, VmSafe } from "../../../lib/forge-std/src/Vm.sol";
 
 import { IERC20 }                   from "../../../lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import { IERC4626 }                 from "../../../lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol";
@@ -59,6 +59,7 @@ import { SparkLiquidityLayerTests } from "../../test-harness/SparkLiquidityLayer
 import { SpellTests }               from "../../test-harness/SpellTests.sol";
 
 import {
+    IALMProxyFreezableLike,
     IMorphoMarketV1AdapterV2FactoryLike,
     IMorphoOracleFactoryLike,
     IMorphoVaultV2FactoryLike,
@@ -1051,6 +1052,62 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(adapter.timelock(IMorphoMarketV1AdapterLike.setSkimRecipient.selector), 3 days);
     }
 
+    // The vault's allocator and sentinel sets are not enumerable, so the full event history (read from Etherscan up to
+    // the chain head, not the fork block) is the only proof that nobody else was ever granted either role.
+    function test_ETHEREUM_sentoraPyusdVaultRoleEvents() external onChain(ChainIdUtils.Ethereum()) {
+        VmSafe.EthGetLogs[] memory allocatorLogs = _getEvents(block.chainid, SENTORA_PYUSD_VAULT, IMorphoVaultV2Like.SetIsAllocator.selector);
+
+        assertEq(allocatorLogs.length, 4);
+
+        _assertRoleEvent(allocatorLogs[0], SENTORA_SAFE,      true);
+        _assertRoleEvent(allocatorLogs[1], SENTORA_ALLOCATOR, true);
+        _assertRoleEvent(allocatorLogs[2], VAULT_DEPLOYER,    true);
+        _assertRoleEvent(allocatorLogs[3], VAULT_DEPLOYER,    false);
+
+        VmSafe.EthGetLogs[] memory sentinelLogs = _getEvents(block.chainid, SENTORA_PYUSD_VAULT, IMorphoVaultV2Like.SetIsSentinel.selector);
+
+        assertEq(sentinelLogs.length, 4);
+
+        _assertRoleEvent(sentinelLogs[0], Ethereum.MORPHO_GUARDIAN_MULTISIG, true);
+        _assertRoleEvent(sentinelLogs[1], SOTER_SENTINEL_2,                  true);
+        _assertRoleEvent(sentinelLogs[2], SENTORA_SAFE,                      true);
+        _assertRoleEvent(sentinelLogs[3], SPARK_SENTINEL,                    true);
+    }
+
+    // The dead deposit is the only deposit the vault has ever received.
+    function test_ETHEREUM_sentoraPyusdVaultDeadDepositEvents() external onChain(ChainIdUtils.Ethereum()) {
+        VmSafe.EthGetLogs[] memory transferLogs = _getEvents(block.chainid, SENTORA_PYUSD_VAULT, IMorphoVaultV2Like.Transfer.selector);
+
+        assertEq(transferLogs.length, 1);
+
+        assertEq(address(uint160(uint256(transferLogs[0].topics[1]))), address(0));
+        assertEq(address(uint160(uint256(transferLogs[0].topics[2]))), address(0xdead));
+
+        assertEq(abi.decode(transferLogs[0].data, (uint256)), 1e18);
+
+        VmSafe.EthGetLogs[] memory depositLogs = _getEvents(block.chainid, SENTORA_PYUSD_VAULT, IMorphoVaultV2Like.Deposit.selector);
+
+        assertEq(depositLogs.length, 1);
+
+        assertEq(address(uint160(uint256(depositLogs[0].topics[1]))), VAULT_DEPLOYER);
+        assertEq(address(uint160(uint256(depositLogs[0].topics[2]))), address(0xdead));
+
+        ( uint256 assets, uint256 shares ) = abi.decode(depositLogs[0].data, (uint256, uint256));
+
+        assertEq(assets, 1e6);
+        assertEq(shares, 1e18);
+    }
+
+    function test_ETHEREUM_sentoraPyusdVaultUIListingRequirements() external onChain(ChainIdUtils.Ethereum()) {
+        _assertMorphoVaultV2UIListingRequirements({
+            vault_         : SENTORA_PYUSD_VAULT,
+            adapterFactory : Ethereum.MORPHO_MARKET_V1_ADAPTER_V2_FACTORY,
+            adapterRegistry: Ethereum.MORPHO_VAULT_V2_ADAPTER_REGISTRY,
+            name           : "Sentora x Spark PYUSD",
+            symbol         : "sxsPYUSD"
+        });
+    }
+
     /**********************************************************************************************/
     /*** Arbitrum                                                                               ***/
     /**********************************************************************************************/
@@ -1406,6 +1463,138 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(adapter.timelock(IMorphoMarketV1AdapterLike.setSkimRecipient.selector), 3 days);
     }
 
+    // Etherscan does not index X Layer and the X Layer RPC caps eth_getLogs at 100 blocks, so only the deployment
+    // window can be read here. Later role changes have to be checked on the explorer.
+    function test_XLAYER_usdt0VaultRoleEvents() external onChain(ChainIdUtils.XLayer()) {
+        VmSafe.EthGetLogs[] memory allocatorLogs = _getUsdt0VaultDeploymentLogs(IMorphoVaultV2Like.SetIsAllocator.selector);
+
+        assertEq(allocatorLogs.length, 5);
+
+        _assertRoleEvent(allocatorLogs[0], XLayer.ALM_RELAYER_MULTISIG,          true);
+        _assertRoleEvent(allocatorLogs[1], XLayer.ALM_PROXY_FREEZABLE,           true);
+        _assertRoleEvent(allocatorLogs[2], XLayer.SPUSDC_PAU_ADMINISTERED_AGENT, true);
+        _assertRoleEvent(allocatorLogs[3], VAULT_DEPLOYER,                       true);
+        _assertRoleEvent(allocatorLogs[4], VAULT_DEPLOYER,                       false);
+
+        VmSafe.EthGetLogs[] memory sentinelLogs = _getUsdt0VaultDeploymentLogs(IMorphoVaultV2Like.SetIsSentinel.selector);
+
+        assertEq(sentinelLogs.length, 2);
+
+        _assertRoleEvent(sentinelLogs[0], SOTER_SENTINEL, true);
+        _assertRoleEvent(sentinelLogs[1], SPARK_SENTINEL, true);
+
+        VmSafe.EthGetLogs[] memory transferLogs = _getUsdt0VaultDeploymentLogs(IMorphoVaultV2Like.Transfer.selector);
+
+        assertEq(transferLogs.length, 1);
+
+        assertEq(address(uint160(uint256(transferLogs[0].topics[1]))), address(0));
+        assertEq(address(uint160(uint256(transferLogs[0].topics[2]))), address(0xdead));
+
+        assertEq(abi.decode(transferLogs[0].data, (uint256)), 1e18);
+    }
+
+    function test_XLAYER_usdt0VaultUIListingRequirements() external onChain(ChainIdUtils.XLayer()) {
+        _assertMorphoVaultV2UIListingRequirements({
+            vault_         : SPARK_BLUE_CHIP_USDT0_VAULT,
+            adapterFactory : XLAYER_MORPHO_MARKET_V1_ADAPTER_V2_FACTORY,
+            adapterRegistry: XLAYER_MORPHO_VAULT_V2_ADAPTER_REGISTRY,
+            name           : "Spark Blue Chip USDT0 Vault",
+            symbol         : "sparkUSDT0bc"
+        });
+    }
+
+    // Each of the three allocators moves the SLL deposit into a market and back through its real production path:
+    // the relayer multisig directly, the relayer through the ALM Proxy Freezable, and the relayer through the
+    // Administered Agent.
+    function test_XLAYER_usdt0Vault_allocateAndDeallocate() external onChain(ChainIdUtils.XLayer()) {
+        IERC20             usdt0   = IERC20(XLayer.USDT0);
+        IMorphoVaultV2Like vault   = IMorphoVaultV2Like(SPARK_BLUE_CHIP_USDT0_VAULT);
+        address            adapter = SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER;
+
+        MarketParams memory spUsdtMarket = _usdt0Market(XLayer.SPARK_VAULT_V2_SPUSDT, SPUSDT_USDT0_ORACLE, 0.965e18);
+        MarketParams memory spUsdcMarket = _usdt0Market(XLayer.SPARK_VAULT_V2_SPUSDC, SPUSDC_USDT0_ORACLE, 0.965e18);
+        MarketParams memory xbtcMarket   = _usdt0Market(XBTC,                         XBTC_USDT0_ORACLE,   0.86e18);
+
+        _executeAllPayloadsAndBridges();
+
+        deal(XLayer.USDT0, XLayer.ALM_PROXY, 10_000_000e6);
+
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        xlayer_legacy_controller.depositERC4626(SPARK_BLUE_CHIP_USDT0_VAULT, 10_000_000e6, 0);
+
+        // No liquidity adapter: the deposit and the dead deposit sit idle in the vault.
+        assertEq(usdt0.balanceOf(address(vault)),                             10_000_001e6);
+        assertEq(IMorphoMarketV1AdapterLike(adapter).marketIdsLength(),       0);
+        assertEq(_adapterSupplyShares(SPUSDT_USDT0_MARKET_ID),                0);
+        assertEq(_adapterSupplyShares(SPUSDC_USDT0_MARKET_ID),                0);
+        assertEq(_adapterSupplyShares(XBTC_USDT0_MARKET_ID),                  0);
+
+        // The ALM Proxy holds the shares but is not an allocator.
+        vm.expectRevert(abi.encodeWithSignature("Unauthorized()"));
+        vm.prank(XLayer.ALM_PROXY);
+        vault.allocate(adapter, abi.encode(spUsdtMarket), 1e6);
+
+        // 1. The relayer multisig allocates directly.
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        vault.allocate(adapter, abi.encode(spUsdtMarket), 4_000_000e6);
+
+        // 2. The relayer multisig allocates through the ALM Proxy Freezable.
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        IALMProxyFreezableLike(XLayer.ALM_PROXY_FREEZABLE).doCall(
+            address(vault),
+            abi.encodeCall(vault.allocate, (adapter, abi.encode(spUsdcMarket), 3_000_000e6))
+        );
+
+        // 3. The relayer multisig allocates through the Administered Agent.
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        IAdministeredAgentLike(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT).call(
+            address(vault),
+            abi.encodeCall(vault.allocate, (adapter, abi.encode(xbtcMarket), 3_000_000e6))
+        );
+
+        assertEq(usdt0.balanceOf(address(vault)),                       1e6);
+        assertEq(IMorphoMarketV1AdapterLike(adapter).marketIdsLength(), 3);
+
+        assertGt(_adapterSupplyShares(SPUSDT_USDT0_MARKET_ID), 0);
+        assertGt(_adapterSupplyShares(SPUSDC_USDT0_MARKET_ID), 0);
+        assertGt(_adapterSupplyShares(XBTC_USDT0_MARKET_ID),   0);
+
+        assertApproxEqAbs(vault.totalAssets(), 10_000_001e6, 3);
+
+        // The idle balance no longer covers the SLL position, and without a liquidity adapter the vault does not
+        // pull from the markets on withdrawal.
+        vm.expectRevert(abi.encodeWithSignature("TransferReverted()"));
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        xlayer_legacy_controller.withdrawERC4626(SPARK_BLUE_CHIP_USDT0_VAULT, 10_000_000e6, type(uint256).max);
+
+        // Each allocator deallocates through the same path. Morpho rounds the shares burned up, so one unit stays behind
+        // in each market.
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        vault.deallocate(adapter, abi.encode(spUsdtMarket), 4_000_000e6 - 1);
+
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        IALMProxyFreezableLike(XLayer.ALM_PROXY_FREEZABLE).doCall(
+            address(vault),
+            abi.encodeCall(vault.deallocate, (adapter, abi.encode(spUsdcMarket), 3_000_000e6 - 1))
+        );
+
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        IAdministeredAgentLike(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT).call(
+            address(vault),
+            abi.encodeCall(vault.deallocate, (adapter, abi.encode(xbtcMarket), 3_000_000e6 - 1))
+        );
+
+        assertEq(usdt0.balanceOf(address(vault)), 10_000_001e6 - 3);
+
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        xlayer_legacy_controller.withdrawERC4626(SPARK_BLUE_CHIP_USDT0_VAULT, 10_000_000e6 - 3, type(uint256).max);
+
+        assertEq(usdt0.balanceOf(XLayer.ALM_PROXY), 10_000_000e6 - 3);
+        assertEq(usdt0.balanceOf(address(vault)),   1e6);
+
+        assertApproxEqAbs(vault.convertToAssets(vault.balanceOf(XLayer.ALM_PROXY)), 3, 3);
+    }
+
     function test_XLAYER_spUsdcPau_cctpEthereumRateLimit() external onChain(ChainIdUtils.XLayer()) {
         bytes32 domainKey    = xlayer_spUSDCPAU_controller.cctp_getToDomainRateLimitKey(CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM);
         bytes32 aggregateKey = xlayer_spUSDCPAU_controller.cctp_toCCTPRateLimitKey();
@@ -1645,6 +1834,75 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertGe(IMorpho(morpho).market(Id.wrap(marketId)).totalSupplyAssets, 1e6);
         assertGe(IMorpho(morpho).market(Id.wrap(marketId)).totalBorrowAssets, 0.9e6);
+    }
+
+    function _assertRoleEvent(VmSafe.EthGetLogs memory log, address account, bool isSet) internal pure {
+        assertEq(address(uint160(uint256(log.topics[1]))), account);
+        assertEq(abi.decode(log.data, (bool)),             isSet);
+    }
+
+    // The vault was deployed and configured between X Layer blocks 77,383,577 and 77,383,755.
+    function _getUsdt0VaultDeploymentLogs(bytes32 topic0) internal returns (VmSafe.EthGetLogs[] memory logs) {
+        bytes32[] memory topics = new bytes32[](1);
+        topics[0] = topic0;
+
+        VmSafe.EthGetLogs[] memory first  = vm.eth_getLogs(77_383_577, 77_383_676, SPARK_BLUE_CHIP_USDT0_VAULT, topics);
+        VmSafe.EthGetLogs[] memory second = vm.eth_getLogs(77_383_677, 77_383_755, SPARK_BLUE_CHIP_USDT0_VAULT, topics);
+
+        logs = new VmSafe.EthGetLogs[](first.length + second.length);
+
+        for (uint256 i = 0; i < first.length;  ++i) logs[i]                = first[i];
+        for (uint256 i = 0; i < second.length; ++i) logs[first.length + i] = second[i];
+    }
+
+    function _adapterSupplyShares(bytes32 marketId) internal view returns (uint256) {
+        return IMorpho(XLAYER_MORPHO).position(Id.wrap(marketId), SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER).supplyShares;
+    }
+
+    // Minimum requirements for a Morpho app listing.
+    // https://docs.morpho.org/get-started/resources/app-ecosystem#vault-v2-timelock-requirements
+    function _assertMorphoVaultV2UIListingRequirements(
+        address       vault_,
+        address       adapterFactory,
+        address       adapterRegistry,
+        string memory name,
+        string memory symbol
+    ) internal view {
+        IMorphoVaultV2Like vault = IMorphoVaultV2Like(vault_);
+
+        assertGe(vault.timelock(IMorphoVaultV2Like.increaseTimelock.selector),    7 days);
+        assertGe(vault.timelock(IMorphoVaultV2Like.abdicate.selector),            7 days);
+        assertGe(vault.timelock(IMorphoVaultV2Like.removeAdapter.selector),       7 days);
+        assertGe(vault.timelock(IMorphoVaultV2Like.addAdapter.selector),          7 days);
+        assertGe(vault.timelock(IMorphoVaultV2Like.increaseRelativeCap.selector), 3 days);
+        assertGe(vault.timelock(IMorphoVaultV2Like.increaseAbsoluteCap.selector), 3 days);
+
+        // NOTE: Does not meet the 3 day requirement. The curator set it to 0, as on the X Layer USDC vault.
+        assertEq(vault.timelock(IMorphoVaultV2Like.setForceDeallocatePenalty.selector), 0);
+
+        assertGe(IMorphoMarketV1AdapterLike(vault.adapters(0)).timelock(IMorphoMarketV1AdapterLike.burnShares.selector), 3 days);
+
+        assertEq(vault.abdicated(IMorphoVaultV2Like.setAdapterRegistry.selector),   true);
+        assertEq(vault.abdicated(IMorphoVaultV2Like.setReceiveSharesGate.selector), true);
+        assertEq(vault.abdicated(IMorphoVaultV2Like.setSendSharesGate.selector),    true);
+        assertEq(vault.abdicated(IMorphoVaultV2Like.setReceiveAssetsGate.selector), true);
+
+        assertEq(vault.adapterRegistry(), adapterRegistry);
+
+        assertEq(IERC20(vault_).balanceOf(address(0xdead)), 1e18);
+
+        assertGe(vault.totalAssets(), 1e6);
+
+        assertEq(IMorphoMarketV1AdapterV2FactoryLike(adapterFactory).isMorphoMarketV1AdapterV2(vault.adapters(0)), true);
+
+        // NOTE: No liquidity adapter is set, so deposits stay idle until an allocator allocates them.
+        assertEq(vault.liquidityAdapter(),     address(0));
+        assertEq(vault.liquidityData().length, 0);
+
+        assertEq(vault.name(),   name);
+        assertEq(vault.symbol(), symbol);
+
+        assertTrue(vault.maxRate() != 0);
     }
 
     function _pyusdMarket(address collateral, address oracle, uint256 lltv) internal pure returns (MarketParams memory) {
