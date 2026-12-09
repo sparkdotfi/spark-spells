@@ -160,6 +160,12 @@ interface ITokenMessengerLike {
 
 }
 
+interface ITokenMinterLike {
+
+    function burnLimitsPerMessage(address token) external view returns (uint256);
+
+}
+
 interface ISafeLike {
 
     function getOwners() external view returns (address[] memory);
@@ -404,7 +410,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         _assertOnlyRoleMember(eth_spUSDCPAU_accessControls, ALLOCATOR_ROLE,     Ethereum.SPARK_ADMINISTERED_AGENT);
         _assertOnlyRoleMember(eth_spUSDCPAU_accessControls, DEFAULT_ADMIN_ROLE, Ethereum.SPARK_PROXY);
 
-        // The old allocator can no longer take from spUSDC.
+        // The old allocator can't call into the controller.
         vm.expectRevert(abi.encodeWithSignature("AccessControlUnauthorizedAccount(address,bytes32)", Ethereum.SPUSDC_PAU_ADMINISTERED_AGENT, ALLOCATOR_ROLE));
         vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
         IAdministeredAgentLike(Ethereum.SPUSDC_PAU_ADMINISTERED_AGENT).call(
@@ -464,6 +470,8 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(vaultBalance,                               10_000_000e6);
         assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy), 0);
 
+        _assertUnlimitedRateLimit(address(eth_spUSDCPAU_rateLimits), ISparkVaultFacet(Ethereum.SPARK_VAULT_FACET).getTakeRateLimitKey(Ethereum.SPARK_VAULT_V2_SPUSDC));
+
         _callAsAgent(
             Ethereum.ALM_RELAYER_MULTISIG,
             Ethereum.PLANNER_ADMINISTERED_AGENT,
@@ -476,6 +484,9 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_usdc.balanceOf(Ethereum.SPARK_VAULT_V2_SPUSDC), vaultBalance - 1_000_000e6);
         assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy),         1_000_000e6);
 
+        _assertUnlimitedRateLimit(address(eth_spUSDCPAU_rateLimits), ISparkVaultFacet(Ethereum.SPARK_VAULT_FACET).getTakeRateLimitKey(Ethereum.SPARK_VAULT_V2_SPUSDC));
+        _assertUnlimitedRateLimit(address(eth_spUSDCPAU_rateLimits), ITransferAssetFacet(Ethereum.TRANSFER_ASSET_FACET).getTransferRateLimitKey(Ethereum.USDC, Ethereum.SPARK_VAULT_V2_SPUSDC));
+
         _callAsAgent(
             Ethereum.ALM_RELAYER_MULTISIG,
             Ethereum.PLANNER_ADMINISTERED_AGENT,
@@ -487,6 +498,8 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(eth_usdc.balanceOf(Ethereum.SPARK_VAULT_V2_SPUSDC), vaultBalance);
         assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy),         0);
+
+        _assertUnlimitedRateLimit(address(eth_spUSDCPAU_rateLimits), ITransferAssetFacet(Ethereum.TRANSFER_ASSET_FACET).getTransferRateLimitKey(Ethereum.USDC, Ethereum.SPARK_VAULT_V2_SPUSDC));
     }
 
     function test_ETHEREUM_spUsdcPau_susdcBacking() external onChain(ChainIdUtils.Ethereum()) {
@@ -695,20 +708,20 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         _executeAllPayloadsAndBridges();
 
-        deal(Ethereum.USDS, Ethereum.ALM_PROXY,            25_000_000e18 + 1e12);
-        deal(Ethereum.USDT, Ethereum.SPUSDT_PAU_ALM_PROXY, 25_000_000e6 + 1);
+        deal(Ethereum.USDS, Ethereum.ALM_PROXY,            25_000_000.000001e18);
+        deal(Ethereum.USDT, Ethereum.SPUSDT_PAU_ALM_PROXY, 25_000_000.000001e6);
 
         uint256 sllUsdtBefore = eth_usdt.balanceOf(Ethereum.ALM_PROXY);
         uint256 pauUsdsBefore = eth_usds.balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY);
 
-        // 25,000,001 USDS exceeds the raised initiate limit.
+        // 25,000,000.000001 USDS (min increment is 1e6) exceeds the raised initiate limit.
         vm.expectRevert("RateLimits/rate-limit-exceeded");
         _callAsAgent(
             Ethereum.ALM_RELAYER_MULTISIG,
             Ethereum.PLANNER_ADMINISTERED_AGENT,
             Ethereum.SLL_ADMINISTERED_AGENT,
             Ethereum.SLL_PAU_CONTROLLER,
-            abi.encodeCall(ISwapAssetController.swapAsset_initiateSwap, (Ethereum.SPUSDT_PAU_CONTROLLER, Ethereum.USDS, Ethereum.USDT, 25_000_000e18 + 1e12)),
+            abi.encodeCall(ISwapAssetController.swapAsset_initiateSwap, (Ethereum.SPUSDT_PAU_CONTROLLER, Ethereum.USDS, Ethereum.USDT, 25_000_000.000001e18)),
             0
         );
 
@@ -732,12 +745,46 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_swapAsset_completeKey(Ethereum.USDT, Ethereum.USDS)), 0);
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_swapAsset_completeKey(Ethereum.USDS, Ethereum.USDT)), 25_000_000e18);
 
-        // The limit recharges 500,000,000 a day (slope truncated to whole wei per second), so 25,000,000 is back
-        // within 73 minutes.
+        // The other direction: 25,000,000.000001 USDT exceeds the raised initiate limit.
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        _callAsAgent(
+            Ethereum.ALM_RELAYER_MULTISIG,
+            Ethereum.PLANNER_ADMINISTERED_AGENT,
+            Ethereum.SLL_ADMINISTERED_AGENT,
+            Ethereum.SLL_PAU_CONTROLLER,
+            abi.encodeCall(ISwapAssetController.swapAsset_initiateSwap, (Ethereum.SPUSDT_PAU_CONTROLLER, Ethereum.USDT, Ethereum.USDS, 25_000_000e6 + 1)),
+            0
+        );
+
+        // 25,000,000 USDT swaps back in one call, funded by the first swap.
+        _callAsAgent(
+            Ethereum.ALM_RELAYER_MULTISIG,
+            Ethereum.PLANNER_ADMINISTERED_AGENT,
+            Ethereum.SLL_ADMINISTERED_AGENT,
+            Ethereum.SLL_PAU_CONTROLLER,
+            abi.encodeCall(ISwapAssetController.swapAsset_initiateSwap, (Ethereum.SPUSDT_PAU_CONTROLLER, Ethereum.USDT, Ethereum.USDS, 25_000_000e6)),
+            0
+        );
+
+        assertEq(eth_usds.balanceOf(Ethereum.ALM_PROXY),            25_000_000e18 + 1e12);
+        assertEq(eth_usdt.balanceOf(Ethereum.ALM_PROXY),            sllUsdtBefore);
+        assertEq(eth_usds.balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY), pauUsdsBefore);
+        assertEq(eth_usdt.balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY), 25_000_000e6 + 1);
+
+        // Each swap credits the opposite direction, so the round trip restores the first direction's limits.
+        assertEq(eth_sllPau_rateLimits.getCurrentRateLimit(_ethSll_swapAsset_initiateKey(Ethereum.USDS, Ethereum.USDT)),       25_000_000e18);
+        assertEq(eth_sllPau_rateLimits.getCurrentRateLimit(_ethSll_swapAsset_initiateKey(Ethereum.USDT, Ethereum.USDS)),       0);
+        assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_swapAsset_completeKey(Ethereum.USDT, Ethereum.USDS)), 25_000_000e6);
+        assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_swapAsset_completeKey(Ethereum.USDS, Ethereum.USDT)), 0);
+
+        // The limit recharges 500,000,000 a day (slope truncated to whole wei per second), so the reverse direction
+        // is back within 73 minutes.
         skip(73 minutes);
 
         assertEq(eth_sllPau_rateLimits.getCurrentRateLimit(_ethSll_swapAsset_initiateKey(Ethereum.USDS, Ethereum.USDT)),       25_000_000e18);
+        assertEq(eth_sllPau_rateLimits.getCurrentRateLimit(_ethSll_swapAsset_initiateKey(Ethereum.USDT, Ethereum.USDS)),       25_000_000e6);
         assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_swapAsset_completeKey(Ethereum.USDT, Ethereum.USDS)), 25_000_000e6);
+        assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_swapAsset_completeKey(Ethereum.USDS, Ethereum.USDT)), 25_000_000e18);
     }
 
     /**********************************************************************************************/
@@ -748,8 +795,18 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         bytes32 pyusdUsdsKey = RateLimitHelpers.makeBytes32Key(eth_legacy_controller.LIMIT_UNISWAP_V4_WITHDRAW(), PYUSD_USDS_POOL_ID);
         bytes32 usdtUsdsKey  = RateLimitHelpers.makeBytes32Key(eth_legacy_controller.LIMIT_UNISWAP_V4_WITHDRAW(), USDT_USDS_POOL_ID);
 
+        bytes32 pyusdUsdsDepositKey = RateLimitHelpers.makeBytes32Key(eth_legacy_controller.LIMIT_UNISWAP_V4_DEPOSIT(), PYUSD_USDS_POOL_ID);
+        bytes32 usdtUsdsDepositKey  = RateLimitHelpers.makeBytes32Key(eth_legacy_controller.LIMIT_UNISWAP_V4_DEPOSIT(), USDT_USDS_POOL_ID);
+        bytes32 pyusdUsdsSwapKey    = RateLimitHelpers.makeBytes32Key(eth_legacy_controller.LIMIT_UNISWAP_V4_SWAP(),    PYUSD_USDS_POOL_ID);
+        bytes32 usdtUsdsSwapKey     = RateLimitHelpers.makeBytes32Key(eth_legacy_controller.LIMIT_UNISWAP_V4_SWAP(),    USDT_USDS_POOL_ID);
+
         assertEq(pyusdUsdsKey, 0xecf2c24977c8862ed6f1d3364e569026d387725d99e941a6920fd62d095b5fbf);
         assertEq(usdtUsdsKey,  0x661ad1d19f29b347501284d89e451ad4dab05a47206d44559b997e7f2feccc04);
+
+        assertEq(pyusdUsdsDepositKey, 0x6bfdd5645c15990954c62067dd1996d467bad0a86baf3fa4f3407446141be964);
+        assertEq(usdtUsdsDepositKey,  0xbd2caffdd0cda33082a91d1ec4046e93f88c7e6e2c75e22e7e4bd9c62fa5e449);
+        assertEq(pyusdUsdsSwapKey,    0xc76459e3b1bec86d105d909562e6bd4210e6307d4c3b4102c4fa6879ab460c8b);
+        assertEq(usdtUsdsSwapKey,     0xf6373a26137d3d03c9f7862bef1995dac69090a4b5f289609ead9dcb3301db35);
 
         _assertRateLimit(Ethereum.ALM_RATE_LIMITS, pyusdUsdsKey, 50_000_000e18, uint256(200_000_000e18) / 1 days);
         _assertRateLimit(Ethereum.ALM_RATE_LIMITS, usdtUsdsKey,  50_000_000e18, uint256(200_000_000e18) / 1 days);
@@ -759,13 +816,11 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         _assertUnlimitedRateLimit(Ethereum.ALM_RATE_LIMITS, pyusdUsdsKey);
         _assertUnlimitedRateLimit(Ethereum.ALM_RATE_LIMITS, usdtUsdsKey);
 
-        // The deposit limits are unchanged.
-        _assertRateLimit(
-            Ethereum.ALM_RATE_LIMITS,
-            RateLimitHelpers.makeBytes32Key(eth_legacy_controller.LIMIT_UNISWAP_V4_DEPOSIT(), PYUSD_USDS_POOL_ID),
-            eth_legacy_rateLimits.getRateLimitData(RateLimitHelpers.makeBytes32Key(eth_legacy_controller.LIMIT_UNISWAP_V4_DEPOSIT(), PYUSD_USDS_POOL_ID)).maxAmount,
-            eth_legacy_rateLimits.getRateLimitData(RateLimitHelpers.makeBytes32Key(eth_legacy_controller.LIMIT_UNISWAP_V4_DEPOSIT(), PYUSD_USDS_POOL_ID)).slope
-        );
+        // The deposit and swap limits are unchanged.
+        _assertRateLimit(Ethereum.ALM_RATE_LIMITS, pyusdUsdsDepositKey, 10_000_000e18, uint256(100_000_000e18) / 1 days);
+        _assertRateLimit(Ethereum.ALM_RATE_LIMITS, usdtUsdsDepositKey,  5_000_000e18,  uint256(50_000_000e18)  / 1 days);
+        _assertRateLimit(Ethereum.ALM_RATE_LIMITS, pyusdUsdsSwapKey,    5_000_000e18,  uint256(50_000_000e18)  / 1 days);
+        _assertRateLimit(Ethereum.ALM_RATE_LIMITS, usdtUsdsSwapKey,     25_000_000e18, uint256(250_000_000e18) / 1 days);
     }
 
     function test_ETHEREUM_sll_cctpArbitrumRateLimit() external onChain(ChainIdUtils.Ethereum()) {
@@ -1104,22 +1159,23 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         _assertRateLimit(Arbitrum.SPUSDT_PAU_RATE_LIMITS, transferKey,  25_000_000e6, uint256(300_000_000e6) / 1 days);
         _assertRateLimit(Arbitrum.SPUSDT_PAU_RATE_LIMITS, layerZeroKey, 5_000_000e6,  uint256(50_000_000e6)  / 1 days);
 
-        // The take has no limit and the transfer back is capped at the new maximum.
+        // The take has no limit, the transfer back is capped at the new maximum and the LayerZero transfer to
+        // Ethereum is capped at 5,000,000.
         IERC20 usdt0 = IERC20(Arbitrum.USDT0);
 
-        deal(Arbitrum.USDT0, Arbitrum.SPARK_VAULT_V2_SPUSDT, 25_000_000e6 + 1);
+        deal(Arbitrum.USDT0, Arbitrum.SPARK_VAULT_V2_SPUSDT, 30_000_000e6);
 
         _callAsAgent(
             Arbitrum.ALM_RELAYER_MULTISIG,
             Arbitrum.PLANNER_ADMINISTERED_AGENT,
             Arbitrum.SPARK_ADMINISTERED_AGENT,
             Arbitrum.SPUSDT_PAU_CONTROLLER,
-            abi.encodeCall(ISparkVaultController.sparkVault_take, (Arbitrum.SPARK_VAULT_V2_SPUSDT, 25_000_000e6 + 1)),
+            abi.encodeCall(ISparkVaultController.sparkVault_take, (Arbitrum.SPARK_VAULT_V2_SPUSDT, 30_000_000e6)),
             0
         );
 
         assertEq(usdt0.balanceOf(Arbitrum.SPARK_VAULT_V2_SPUSDT), 0);
-        assertEq(usdt0.balanceOf(Arbitrum.SPUSDT_PAU_ALM_PROXY),  25_000_000e6 + 1);
+        assertEq(usdt0.balanceOf(Arbitrum.SPUSDT_PAU_ALM_PROXY),  30_000_000e6);
 
         assertEq(arb_spUSDTPAU_rateLimits.getCurrentRateLimit(takeKey), type(uint256).max);
 
@@ -1143,9 +1199,35 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         );
 
         assertEq(usdt0.balanceOf(Arbitrum.SPARK_VAULT_V2_SPUSDT), 25_000_000e6);
-        assertEq(usdt0.balanceOf(Arbitrum.SPUSDT_PAU_ALM_PROXY),  1);
+        assertEq(usdt0.balanceOf(Arbitrum.SPUSDT_PAU_ALM_PROXY),  5_000_000e6);
 
         assertEq(arb_spUSDTPAU_rateLimits.getCurrentRateLimit(transferKey), 0);
+
+        ( , ILayerZeroFacet.MessagingFee memory fee ) = ILayerZeroController(Arbitrum.SPUSDT_PAU_CONTROLLER)
+            .layerZero_quoteTransfer(Arbitrum.USDT_OFT, 5_000_000e6, LZ_EID_ETHEREUM);
+
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        _callAsAgent(
+            Arbitrum.ALM_RELAYER_MULTISIG,
+            Arbitrum.PLANNER_ADMINISTERED_AGENT,
+            Arbitrum.SPARK_ADMINISTERED_AGENT,
+            Arbitrum.SPUSDT_PAU_CONTROLLER,
+            abi.encodeCall(ILayerZeroController.layerZero_transfer, (Arbitrum.USDT_OFT, 5_000_000e6 + 1, LZ_EID_ETHEREUM)),
+            fee.nativeFee
+        );
+
+        _callAsAgent(
+            Arbitrum.ALM_RELAYER_MULTISIG,
+            Arbitrum.PLANNER_ADMINISTERED_AGENT,
+            Arbitrum.SPARK_ADMINISTERED_AGENT,
+            Arbitrum.SPUSDT_PAU_CONTROLLER,
+            abi.encodeCall(ILayerZeroController.layerZero_transfer, (Arbitrum.USDT_OFT, 5_000_000e6, LZ_EID_ETHEREUM)),
+            fee.nativeFee
+        );
+
+        assertEq(usdt0.balanceOf(Arbitrum.SPUSDT_PAU_ALM_PROXY), 0);
+
+        assertEq(arb_spUSDTPAU_rateLimits.getCurrentRateLimit(layerZeroKey), 0);
     }
 
     function test_ARBITRUM_sll_psm3UsdcWithdrawRateLimit() external onChain(ChainIdUtils.ArbitrumOne()) {
@@ -1202,19 +1284,49 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     }
 
     function test_ARBITRUM_sll_pauCctpV2_rateLimitEnforced() external onChain(ChainIdUtils.ArbitrumOne()) {
+        _executeDecember3Spell();
+
         _executeAllPayloadsAndBridges();
 
         deal(Arbitrum.USDC, Arbitrum.ALM_PROXY, 50_000_000e6 + 1, true);
 
+        // The December 3, 2026 spell makes the Spark Planner Administered Agent the only actor on the PAU Administered
+        // Agent, so the allocator reaches the controller through it.
         vm.expectRevert("RateLimits/rate-limit-exceeded");
-        vm.prank(Arbitrum.ALM_RELAYER_MULTISIG);
-        IAdministeredAgentLike(Arbitrum.PAU_ADMINISTERED_AGENT).call(
+        _callAsAgent(
+            Arbitrum.ALM_RELAYER_MULTISIG,
+            Arbitrum.PLANNER_ADMINISTERED_AGENT,
+            Arbitrum.PAU_ADMINISTERED_AGENT,
             address(arb_sllPau_controller),
-            abi.encodeCall(ICCTPController.cctp_transfer, (50_000_000e6 + 1, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM, 0))
+            abi.encodeCall(ICCTPController.cctp_transfer, (50_000_000e6 + 1, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM, 0)),
+            0
         );
 
         // The full maximum reaches the Ethereum Spark Liquidity Layer ALM Proxy.
-        _bridgeUSDCToMainnet_pau(50_000_000e6, ChainIdUtils.ArbitrumOne(), address(arb_sllPau_controller));
+        _bridgeUSDCToMainnet_pau(50_000_000e6, ChainIdUtils.ArbitrumOne(), address(arb_sllPau_controller), true);
+    }
+
+    // Circle paused CCTP V1 on 2026-12-01 by setting its per-message burn limit to zero. The legacy controller splits a
+    // transfer into burn-limit-sized chunks, so any amount becomes a zero-sized burn that the V1 TokenMessenger
+    // rejects. The spell leaves the legacy route as it is.
+    function test_ARBITRUM_sll_cctpV1_transferPaused() external onChain(ChainIdUtils.ArbitrumOne()) {
+        address tokenMinter = ITokenMessengerLike(Arbitrum.CCTP_TOKEN_MESSENGER_V1).localMinter();
+
+        assertEq(ITokenMinterLike(tokenMinter).burnLimitsPerMessage(Arbitrum.USDC), 0);
+
+        deal(Arbitrum.USDC, Arbitrum.ALM_PROXY, 1e6, true);
+
+        vm.expectRevert("Amount must be nonzero");
+        vm.prank(Arbitrum.ALM_RELAYER_MULTISIG);
+        arb_legacy_controller.transferUSDCToCCTP(1e6, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM);
+
+        _executeAllPayloadsAndBridges();
+
+        vm.expectRevert("Amount must be nonzero");
+        vm.prank(Arbitrum.ALM_RELAYER_MULTISIG);
+        arb_legacy_controller.transferUSDCToCCTP(1e6, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM);
+
+        assertEq(IERC20(Arbitrum.USDC).balanceOf(Arbitrum.ALM_PROXY), 1e6);
     }
 
     /**********************************************************************************************/
