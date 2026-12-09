@@ -327,7 +327,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
     constructor() {
         _spellId   = 20261217;
-        _blockDate = 1796616000;  // Dec-07-2026 04:00:00 AM +UTC
+        _blockDate = 1796827165;  // Dec-09-2026 02:39:25 PM +UTC
     }
 
     function setUp() public override {
@@ -467,7 +467,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         uint256 vaultBalance = eth_usdc.balanceOf(Ethereum.SPARK_VAULT_V2_SPUSDC);
 
-        assertEq(vaultBalance,                               10_000_000e6);
+        assertEq(vaultBalance,                               9_987_974.730245e6);
         assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy), 0);
 
         _assertUnlimitedRateLimit(address(eth_spUSDCPAU_rateLimits), ISparkVaultFacet(Ethereum.SPARK_VAULT_FACET).getTakeRateLimitKey(Ethereum.SPARK_VAULT_V2_SPUSDC));
@@ -519,12 +519,12 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         uint256 swapLimit = eth_legacy_rateLimits.getCurrentRateLimit(swapKey);
 
-        assertEq(assetsOutstanding,  168_036_203.085826e6);
-        assertEq(totalAssets,        178_036_203.085826e6);
-        assertEq(sllSusdsShares,     294_136_222.665750841523072431e18);  // After the December 3, 2026 spell moved the spUSDT backing
-        assertEq(pauSusdcShares,     24_036_943.546145992635243620e18);   // Backing of X Layer spUSDC
-        assertEq(expectedSusdsSpent, 150_180_153.924910931615647794e18);
-        assertEq(expectedSusdcMint,  150_180_153.924910931615647793e18);
+        assertEq(assetsOutstanding,  191_880_036.225935e6);
+        assertEq(totalAssets,        201_868_010.956180e6);
+        assertEq(sllSusdsShares,     394_947_721.857198971099845506e18);  // After the December 3, 2026 spell moved the spUSDT backing
+        assertEq(pauSusdcShares,     23_345_610.591020820643940816e18);   // Backing of X Layer spUSDC
+        assertEq(expectedSusdsSpent, 171_447_446.109270906496450753e18);
+        assertEq(expectedSusdcMint,  171_447_446.109270906496450752e18);
         assertEq(swapLimit,          1_000_000_000e6);
 
         assertEq(eth_usds.balanceOf(Ethereum.ALM_PROXY),  0);
@@ -602,8 +602,8 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         uint256 assetsOutstanding = eth_spUsdc.assetsOutstanding();
         uint256 sllSusdsShares    = eth_susds.balanceOf(Ethereum.ALM_PROXY);
 
-        assertEq(assetsOutstanding, 168_036_203.085826e6);
-        assertEq(sllSusdsShares,    294_136_222.665750841523072431e18);
+        assertEq(assetsOutstanding, 191_880_036.225935e6);
+        assertEq(sllSusdsShares,    394_947_721.857198971099845506e18);
 
         // Prank as the ALM Relayer Multisig and redeem all of the SLL's sUSDS shares.
         vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
@@ -811,6 +811,11 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         _assertRateLimit(Ethereum.ALM_RATE_LIMITS, pyusdUsdsKey, 50_000_000e18, uint256(200_000_000e18) / 1 days);
         _assertRateLimit(Ethereum.ALM_RATE_LIMITS, usdtUsdsKey,  50_000_000e18, uint256(200_000_000e18) / 1 days);
 
+        _assertRateLimit(Ethereum.ALM_RATE_LIMITS, pyusdUsdsDepositKey, 10_000_000e18, uint256(100_000_000e18) / 1 days);
+        _assertRateLimit(Ethereum.ALM_RATE_LIMITS, usdtUsdsDepositKey,  5_000_000e18,  uint256(50_000_000e18)  / 1 days);
+        _assertRateLimit(Ethereum.ALM_RATE_LIMITS, pyusdUsdsSwapKey,    5_000_000e18,  uint256(50_000_000e18)  / 1 days);
+        _assertRateLimit(Ethereum.ALM_RATE_LIMITS, usdtUsdsSwapKey,     25_000_000e18, uint256(250_000_000e18) / 1 days);
+
         _executeAllPayloadsAndBridges();
 
         _assertUnlimitedRateLimit(Ethereum.ALM_RATE_LIMITS, pyusdUsdsKey);
@@ -913,11 +918,11 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         uint256 xlayerBalanceBefore = xlayerUsdc.balanceOf(XLayer.SPUSDC_PAU_ALM_PROXY);
 
-        // Circle tops up the X Layer USDC minter allowance off-chain (37,006,333.073558 USDC at the fork block); the
+        // Circle tops up the X Layer USDC minter allowance off-chain (21,227,372.129334 USDC at the fork block); the
         // fork raises it so the whole transfer mints in one relay.
         address xlayerTokenMinter = ITokenMessengerLike(xlayer_spUSDCPAU_controller.cctp_cctp()).localMinter();
 
-        assertEq(IFiatTokenLike(XLayer.USDC).minterAllowance(xlayerTokenMinter), 37_006_333.073558e6);
+        assertEq(IFiatTokenLike(XLayer.USDC).minterAllowance(xlayerTokenMinter), 21_227_372.129334e6);
 
         vm.prank(IFiatTokenLike(XLayer.USDC).masterMinter());
         IFiatTokenLike(XLayer.USDC).configureMinter(xlayerTokenMinter, 50_000_000e6);
@@ -1080,7 +1085,8 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(params.irm,             cbbtcMarket.irm);
         assertEq(params.lltv,            cbbtcMarket.lltv);
 
-        assertGe(IMorpho(Ethereum.MORPHO).market(Id.wrap(CBBTC_PYUSD_MARKET_ID)).totalSupplyAssets, 1e6);
+        assertGe(IMorpho(Ethereum.MORPHO).position(Id.wrap(CBBTC_PYUSD_MARKET_ID), address(0xdead)).supplyShares, 1e12);
+        assertGe(IMorpho(Ethereum.MORPHO).market(Id.wrap(CBBTC_PYUSD_MARKET_ID)).totalSupplyAssets,               1e6);
     }
 
     function test_ETHEREUM_sentoraPyusdVaultAdapterConfig() external onChain(ChainIdUtils.Ethereum()) {
@@ -1984,7 +1990,7 @@ contract SparkEthereum_20261217_SparklendTests is SparklendTests {
 
     constructor() {
         _spellId   = 20261217;
-        _blockDate = 1796616000;  // Dec-07-2026 04:00:00 AM +UTC
+        _blockDate = 1796827165;  // Dec-09-2026 02:39:25 PM +UTC
     }
 
     /**********************************************************************************************/
@@ -2138,7 +2144,7 @@ contract SparkEthereum_20261217_SpellTests is SpellTests {
 
     constructor() {
         _spellId   = 20261217;
-        _blockDate = 1796616000;  // Dec-07-2026 04:00:00 AM +UTC
+        _blockDate = 1796827165;  // Dec-09-2026 02:39:25 PM +UTC
     }
 
     function test_ETHEREUM_sparkTreasury_grants() external onChain(ChainIdUtils.Ethereum()) {
