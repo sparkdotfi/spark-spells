@@ -1426,13 +1426,13 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(vault.isSentinel(SPARK_SENTINEL), true);
         assertEq(vault.isSentinel(VAULT_DEPLOYER), false);
 
-        assertEq(vault.isAllocator(XLayer.ALM_RELAYER_MULTISIG),          true);
-        assertEq(vault.isAllocator(XLayer.ALM_PROXY_FREEZABLE),           true);
-        assertEq(vault.isAllocator(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT), true);
-        assertEq(vault.isAllocator(XLayer.ALM_PROXY),                     false);
-        assertEq(vault.isAllocator(XLayer.SPARK_EXECUTOR),                false);
-        assertEq(vault.isAllocator(XLAYER_MORPHO_CURATOR_MULTISIG),       false);
-        assertEq(vault.isAllocator(VAULT_DEPLOYER),                       false);
+        assertEq(vault.isAllocator(XLayer.ALM_RELAYER_MULTISIG),     true);
+        assertEq(vault.isAllocator(XLayer.ALM_PROXY_FREEZABLE),      true);
+        assertEq(vault.isAllocator(XLayer.SPARK_ADMINISTERED_AGENT), true);
+        assertEq(vault.isAllocator(XLayer.ALM_PROXY),                false);
+        assertEq(vault.isAllocator(XLayer.SPARK_EXECUTOR),           false);
+        assertEq(vault.isAllocator(XLAYER_MORPHO_CURATOR_MULTISIG),  false);
+        assertEq(vault.isAllocator(VAULT_DEPLOYER),                  false);
 
         assertEq(vault.abdicated(IMorphoVaultV2Like.setAdapterRegistry.selector),      true);
         assertEq(vault.abdicated(IMorphoVaultV2Like.setReceiveSharesGate.selector),    true);
@@ -1544,11 +1544,11 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(allocatorLogs.length, 5);
 
-        _assertRoleEvent(allocatorLogs[0], XLayer.ALM_RELAYER_MULTISIG,          true);
-        _assertRoleEvent(allocatorLogs[1], XLayer.ALM_PROXY_FREEZABLE,           true);
-        _assertRoleEvent(allocatorLogs[2], XLayer.SPUSDC_PAU_ADMINISTERED_AGENT, true);
-        _assertRoleEvent(allocatorLogs[3], VAULT_DEPLOYER,                       true);
-        _assertRoleEvent(allocatorLogs[4], VAULT_DEPLOYER,                       false);
+        _assertRoleEvent(allocatorLogs[0], XLayer.ALM_RELAYER_MULTISIG,     true);
+        _assertRoleEvent(allocatorLogs[1], XLayer.ALM_PROXY_FREEZABLE,      true);
+        _assertRoleEvent(allocatorLogs[2], XLayer.SPARK_ADMINISTERED_AGENT, true);
+        _assertRoleEvent(allocatorLogs[3], VAULT_DEPLOYER,                  true);
+        _assertRoleEvent(allocatorLogs[4], VAULT_DEPLOYER,                  false);
 
         VmSafe.EthGetLogs[] memory sentinelLogs = _getUsdt0VaultDeploymentLogs(IMorphoVaultV2Like.SetIsSentinel.selector);
 
@@ -1608,7 +1608,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         // 3. The relayer multisig allocates through the Administered Agent.
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
-        IAdministeredAgentLike(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT).call(
+        IAdministeredAgentLike(XLayer.SPARK_ADMINISTERED_AGENT).call(
             address(vault),
             abi.encodeCall(vault.allocate, (adapter, abi.encode(xbtcMarket), 3_000_000e6))
         );
@@ -1640,7 +1640,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         );
 
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
-        IAdministeredAgentLike(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT).call(
+        IAdministeredAgentLike(XLayer.SPARK_ADMINISTERED_AGENT).call(
             address(vault),
             abi.encodeCall(vault.deallocate, (adapter, abi.encode(xbtcMarket), 3_000_000e6 - 1))
         );
@@ -1696,7 +1696,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         vm.expectRevert("RateLimits/rate-limit-exceeded");
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
-        IAdministeredAgentLike(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT).call(
+        IAdministeredAgentLike(XLayer.SPARK_ADMINISTERED_AGENT).call(
             address(xlayer_spUSDCPAU_controller),
             abi.encodeCall(ICCTPController.cctp_transfer, (50_000_000e6 + 1, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM, 0))
         );
@@ -1704,7 +1704,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         uint256 xlayerUsdcSupply = xlayerUsdc.totalSupply();
 
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
-        IAdministeredAgentLike(XLayer.SPUSDC_PAU_ADMINISTERED_AGENT).call(
+        IAdministeredAgentLike(XLayer.SPARK_ADMINISTERED_AGENT).call(
             address(xlayer_spUSDCPAU_controller),
             abi.encodeCall(ICCTPController.cctp_transfer, (50_000_000e6, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM, 0))
         );
