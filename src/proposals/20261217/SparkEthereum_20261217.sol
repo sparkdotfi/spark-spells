@@ -6,11 +6,12 @@ import { BeaconConfig } from "../../../lib/diamond-pau/src/libraries/BeaconConfi
 import { IController } from "../../../lib/diamond-pau/src/interfaces/IController.sol";
 import { IRateLimits } from "../../../lib/diamond-pau/src/interfaces/IRateLimits.sol";
 
-import { ICCTPFacet }          from "../../../lib/diamond-pau/src/facets/cctp/ICCTPFacet.sol";
-import { ILayerZeroFacet }     from "../../../lib/diamond-pau/src/facets/layer-zero/ILayerZeroFacet.sol";
-import { ISparkVaultFacet }    from "../../../lib/diamond-pau/src/facets/spark-vault/ISparkVaultFacet.sol";
-import { ISwapAssetFacet }     from "../../../lib/diamond-pau/src/facets/swap-asset/ISwapAssetFacet.sol";
-import { ITransferAssetFacet } from "../../../lib/diamond-pau/src/facets/transfer-asset/ITransferAssetFacet.sol";
+import { IAaveController }          from "../../../lib/diamond-pau/src/facets/aave/IAaveController.sol";
+import { ICCTPController }          from "../../../lib/diamond-pau/src/facets/cctp/ICCTPController.sol";
+import { ILayerZeroController }     from "../../../lib/diamond-pau/src/facets/layer-zero/ILayerZeroController.sol";
+import { ISparkVaultController }    from "../../../lib/diamond-pau/src/facets/spark-vault/ISparkVaultController.sol";
+import { ISwapAssetController }     from "../../../lib/diamond-pau/src/facets/swap-asset/ISwapAssetController.sol";
+import { ITransferAssetController } from "../../../lib/diamond-pau/src/facets/transfer-asset/ITransferAssetController.sol";
 
 import { IERC20 }   from "../../../lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import { IERC4626 } from "../../../lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol";
@@ -137,10 +138,10 @@ contract SparkEthereum_20261217 is SparkPayloadEthereum {
 
         // 1.4 Set the spUSDC PAU take and transfer limits to unlimited.
         spUsdcPauRateLimits.setUnlimitedRateLimitData(
-            ISparkVaultFacet(Ethereum.SPARK_VAULT_FACET).getTakeRateLimitKey(Ethereum.SPARK_VAULT_V2_SPUSDC)
+            ISparkVaultController(Ethereum.SPUSDC_PAU_CONTROLLER).sparkVault_getTakeRateLimitKey(Ethereum.SPARK_VAULT_V2_SPUSDC)
         );
         spUsdcPauRateLimits.setUnlimitedRateLimitData(
-            ITransferAssetFacet(Ethereum.TRANSFER_ASSET_FACET).getTransferRateLimitKey(Ethereum.USDC, Ethereum.SPARK_VAULT_V2_SPUSDC)
+            ITransferAssetController(Ethereum.SPUSDC_PAU_CONTROLLER).transferAsset_getTransferRateLimitKey(Ethereum.USDC, Ethereum.SPARK_VAULT_V2_SPUSDC)
         );
 
         // 1.5 Zero the moved Spark Liquidity Layer keys.
@@ -162,7 +163,7 @@ contract SparkEthereum_20261217 is SparkPayloadEthereum {
 
         // Swap initiate limits on the Spark Liquidity Layer Diamond PAU.
         sllPauRateLimits.setRateLimitData(
-            ISwapAssetFacet(Ethereum.SWAP_ASSET_FACET).getInitiateSwapRateLimitKey(
+            ISwapAssetController(Ethereum.SLL_PAU_CONTROLLER).swapAsset_getInitiateSwapRateLimitKey(
                 Ethereum.USDS,
                 Ethereum.SPUSDT_PAU_ALM_PROXY,
                 Ethereum.SPUSDT_PAU_CONTROLLER,
@@ -172,7 +173,7 @@ contract SparkEthereum_20261217 is SparkPayloadEthereum {
             uint256(500_000_000e18) / 1 days
         );
         sllPauRateLimits.setRateLimitData(
-            ISwapAssetFacet(Ethereum.SWAP_ASSET_FACET).getInitiateSwapRateLimitKey(
+            ISwapAssetController(Ethereum.SLL_PAU_CONTROLLER).swapAsset_getInitiateSwapRateLimitKey(
                 Ethereum.USDT,
                 Ethereum.SPUSDT_PAU_ALM_PROXY,
                 Ethereum.SPUSDT_PAU_CONTROLLER,
@@ -184,25 +185,25 @@ contract SparkEthereum_20261217 is SparkPayloadEthereum {
 
         // Swap complete, take, transfer and LayerZero limits on the spUSDT PAU.
         spUsdtPauRateLimits.setRateLimitData(
-            ISwapAssetFacet(Ethereum.SWAP_ASSET_FACET).getCompleteSwapRateLimitKey(Ethereum.USDT, Ethereum.ALM_PROXY, Ethereum.USDS),
+            ISwapAssetController(Ethereum.SPUSDT_PAU_CONTROLLER).swapAsset_getCompleteSwapRateLimitKey(Ethereum.USDT, Ethereum.ALM_PROXY, Ethereum.USDS),
             25_000_000e6,
             uint256(500_000_000e6) / 1 days
         );
         spUsdtPauRateLimits.setRateLimitData(
-            ISwapAssetFacet(Ethereum.SWAP_ASSET_FACET).getCompleteSwapRateLimitKey(Ethereum.USDS, Ethereum.ALM_PROXY, Ethereum.USDT),
+            ISwapAssetController(Ethereum.SPUSDT_PAU_CONTROLLER).swapAsset_getCompleteSwapRateLimitKey(Ethereum.USDS, Ethereum.ALM_PROXY, Ethereum.USDT),
             25_000_000e18,
             uint256(500_000_000e18) / 1 days
         );
         spUsdtPauRateLimits.setUnlimitedRateLimitData(
-            ISparkVaultFacet(Ethereum.SPARK_VAULT_FACET).getTakeRateLimitKey(Ethereum.SPARK_VAULT_V2_SPUSDT)
+            ISparkVaultController(Ethereum.SPUSDT_PAU_CONTROLLER).sparkVault_getTakeRateLimitKey(Ethereum.SPARK_VAULT_V2_SPUSDT)
         );
         spUsdtPauRateLimits.setRateLimitData(
-            ITransferAssetFacet(Ethereum.TRANSFER_ASSET_FACET).getTransferRateLimitKey(Ethereum.USDT, Ethereum.SPARK_VAULT_V2_SPUSDT),
+            ITransferAssetController(Ethereum.SPUSDT_PAU_CONTROLLER).transferAsset_getTransferRateLimitKey(Ethereum.USDT, Ethereum.SPARK_VAULT_V2_SPUSDT),
             25_000_000e6,
             uint256(500_000_000e6) / 1 days
         );
         spUsdtPauRateLimits.setRateLimitData(
-            ILayerZeroFacet(Ethereum.LAYERZERO_FACET).getTransferRateLimitKey(
+            ILayerZeroController(Ethereum.SPUSDT_PAU_CONTROLLER).layerZero_getTransferRateLimitKey(
                 Ethereum.USDT_OFT,
                 LZ_PEER_ARBITRUM,
                 LZ_EID_ARBITRUM,
@@ -212,7 +213,7 @@ contract SparkEthereum_20261217 is SparkPayloadEthereum {
             uint256(50_000_000e6) / 1 days
         );
         spUsdtPauRateLimits.setRateLimitData(
-            ILayerZeroFacet(Ethereum.LAYERZERO_FACET).getTransferRateLimitKey(
+            ILayerZeroController(Ethereum.SPUSDT_PAU_CONTROLLER).layerZero_getTransferRateLimitKey(
                 Ethereum.USDT_OFT,
                 LZ_PEER_XLAYER,
                 LZ_EID_XLAYER,
@@ -242,7 +243,7 @@ contract SparkEthereum_20261217 is SparkPayloadEthereum {
 
         // Raise the spUSDC PAU USDC route to X Layer (CCTP V2).
         spUsdcPauRateLimits.setRateLimitData(
-            ICCTPFacet(Ethereum.CCTP_FACET).getToDomainRateLimitKey(CCTP_DOMAIN_ID_XLAYER),
+            ICCTPController(Ethereum.SPUSDC_PAU_CONTROLLER).cctp_getToDomainRateLimitKey(CCTP_DOMAIN_ID_XLAYER),
             50_000_000e6,
             uint256(500_000_000e6) / 1 days
         );

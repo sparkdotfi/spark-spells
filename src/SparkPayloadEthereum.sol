@@ -53,6 +53,8 @@ import { AaveV3PayloadBase, IEngine } from "./AaveV3PayloadBase.sol";
  */
 abstract contract SparkPayloadEthereum is AaveV3PayloadBase(SparkLend.CONFIG_ENGINE) {
 
+    address internal constant MORPHO_GUARDIAN_MULTISIG = 0xf5748bBeFa17505b2F7222B23ae11584932C908B;
+
     using OptionsBuilder for bytes;
     using SafeERC20      for IERC20;
 
@@ -408,7 +410,7 @@ abstract contract SparkPayloadEthereum is AaveV3PayloadBase(SparkLend.CONFIG_ENG
         vault.setSymbol(symbol);
 
         // Set Morpho Guardian Multisig as sentinel.
-        vault.setIsSentinel(Ethereum.MORPHO_GUARDIAN_MULTISIG, true);
+        vault.setIsSentinel(MORPHO_GUARDIAN_MULTISIG, true);
 
         // Set Spark Proxy as a temporary curator.
         vault.setCurator(Ethereum.SPARK_PROXY);
