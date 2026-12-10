@@ -4025,7 +4025,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     }
 
     function _getPreExecutionIntegrationsMainnet() internal view returns (SLLIntegration[] memory integrations) {
-        integrations = new SLLIntegration[](47);
+        integrations = new SLLIntegration[](44);
 
         integrations[0] = _createAaveIntegration("AAVE-DAI_SPTOKEN",   SparkLend.DAI_SPTOKEN);
         integrations[1] = _createAaveIntegration("AAVE-PYUSD_SPTOKEN", SparkLend.PYUSD_SPTOKEN);
@@ -4051,69 +4051,44 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         integrations[17] = _createFarmIntegration("FARM-USDS_SPK_FARM", USDS_SPK_FARM);
 
-        integrations[18] = _createLayerZeroTransferIntegration({
-            label                 : "LAYERZERO_TRANSFER-USDT0_ARBITRUM",
-            oftAddress            : USDT_OFT,
-            destinationEndpointId : LZ_EID_ARBITRUM,
-            destinationChainId    : ChainIdUtils.ArbitrumOne(),
-            destinationOftAddress : USDT0_OFT_ARBITRUM,
-            destinationAsset      : USDT0_ARBITRUM,
-            destinationReceiver   : Arbitrum.ALM_PROXY,
-            sourceChainId         : ChainIdUtils.Ethereum(),
-            sourceEndpointId      : LZ_EID_ETHEREUM
-        });
+        integrations[18] = _createPsmIntegration("PSM-USDS", Ethereum.PSM);
 
-        integrations[19] = _createLayerZeroTransferIntegration({
-            label                 : "LAYERZERO_TRANSFER-USDT0_XLAYER",
-            oftAddress            : USDT_OFT,
-            destinationEndpointId : LZ_EID_XLAYER,
-            destinationChainId    : ChainIdUtils.XLayer(),
-            destinationOftAddress : USDT0_OFT_XLAYER,
-            destinationAsset      : USDT0_XLAYER,
-            destinationReceiver   : XLayer.ALM_PROXY,
-            sourceChainId         : ChainIdUtils.Ethereum(),
-            sourceEndpointId      : LZ_EID_ETHEREUM
-        });
+        integrations[19] = _createTransferAssetIntegration("REWARDS_TRANSFER-MORPHO_TOKEN", MORPHO_TOKEN,  SPARK_MULTISIG);
+        integrations[20] = _createTransferAssetIntegration("REWARDS_TRANSFER-SYRUP",        SYRUP,         SPARK_MULTISIG);
+        integrations[21] = _createTransferAssetIntegration("ANCHORAGE_TRANSFER-USDC",       Ethereum.USDC, ANCHORAGE);
 
-        integrations[20] = _createPsmIntegration("PSM-USDS", Ethereum.PSM);
+        integrations[22] = _createSparkVaultV2Integration("SPARK_VAULT_V2-SPETH",   Ethereum.SPARK_VAULT_V2_SPETH);
+        integrations[23] = _createSparkVaultV2Integration("SPARK_VAULT_V2-SPUSDC",  Ethereum.SPARK_VAULT_V2_SPUSDC);
+        integrations[24] = _createSparkVaultV2Integration("SPARK_VAULT_V2-SPPYUSD", Ethereum.SPARK_VAULT_V2_SPPYUSD);
 
-        integrations[21] = _createTransferAssetIntegration("REWARDS_TRANSFER-MORPHO_TOKEN", MORPHO_TOKEN,  SPARK_MULTISIG);
-        integrations[22] = _createTransferAssetIntegration("REWARDS_TRANSFER-SYRUP",        SYRUP,         SPARK_MULTISIG);
-        integrations[23] = _createTransferAssetIntegration("ANCHORAGE_TRANSFER-USDC",       Ethereum.USDC, ANCHORAGE);
+        integrations[25] = _createUniswapV4LpIntegration("UNISWAP_V4_LP-PYUSD_USDS", PYUSD_USDS_POOL_ID);
+        integrations[26] = _createUniswapV4LpIntegration("UNISWAP_V4_LP-USDT_USDS",  USDT_USDS_POOL_ID);
 
-        integrations[24] = _createSparkVaultV2Integration("SPARK_VAULT_V2-SPETH",   Ethereum.SPARK_VAULT_V2_SPETH);
-        integrations[25] = _createSparkVaultV2Integration("SPARK_VAULT_V2-SPUSDC",  Ethereum.SPARK_VAULT_V2_SPUSDC);
-        integrations[26] = _createSparkVaultV2Integration("SPARK_VAULT_V2-SPUSDT",  Ethereum.SPARK_VAULT_V2_SPUSDT);
-        integrations[27] = _createSparkVaultV2Integration("SPARK_VAULT_V2-SPPYUSD", Ethereum.SPARK_VAULT_V2_SPPYUSD);
+        integrations[27] = _createUniswapV4SwapIntegration("UNISWAP_V4_SWAP-PYUSD_USDS", PYUSD_USDS_POOL_ID, 2_000_000e18);
+        integrations[28] = _createUniswapV4SwapIntegration("UNISWAP_V4_SWAP-USDT_USDS",  USDT_USDS_POOL_ID,  2_000_000e18);
 
-        integrations[28] = _createUniswapV4LpIntegration("UNISWAP_V4_LP-PYUSD_USDS", PYUSD_USDS_POOL_ID);
-        integrations[29] = _createUniswapV4LpIntegration("UNISWAP_V4_LP-USDT_USDS",  USDT_USDS_POOL_ID);
+        integrations[29] = _createTransferAssetIntegration("PAXOS_TRANSFER-USDC_PYUSD",     Ethereum.USDC,  PAXOS_USDC_PYUSD);
+        integrations[30] = _createTransferAssetIntegration("PAXOS_TRANSFER-PYUSD_USDC",     Ethereum.PYUSD, PAXOS_PYUSD_USDC);
+        integrations[31] = _createTransferAssetIntegration("PAXOS_TRANSFER-PYUSD_USDG",     Ethereum.PYUSD, PAXOS_PYUSD_USDG);
+        integrations[32] = _createTransferAssetIntegration("PAXOS_TRANSFER-USDG_PYUSD",     Ethereum.USDG,  PAXOS_USDG_PYUSD);
+        integrations[33] = _createTransferAssetIntegration("PAXOS_TRANSFER-USDG_ROBINHOOD", Ethereum.USDG, PAXOS_USDG_ROBINHOOD);
 
-        integrations[30] = _createUniswapV4SwapIntegration("UNISWAP_V4_SWAP-PYUSD_USDS", PYUSD_USDS_POOL_ID, 2_000_000e18);
-        integrations[31] = _createUniswapV4SwapIntegration("UNISWAP_V4_SWAP-USDT_USDS",  USDT_USDS_POOL_ID,  2_000_000e18);
+        integrations[34] = _createOTCIntegration("OTC-BINANCE", BINANCE_EXCHANGE, Ethereum.USDT, Ethereum.USDC);
 
-        integrations[32] = _createTransferAssetIntegration("PAXOS_TRANSFER-USDC_PYUSD",     Ethereum.USDC,  PAXOS_USDC_PYUSD);
-        integrations[33] = _createTransferAssetIntegration("PAXOS_TRANSFER-PYUSD_USDC",     Ethereum.PYUSD, PAXOS_PYUSD_USDC);
-        integrations[34] = _createTransferAssetIntegration("PAXOS_TRANSFER-PYUSD_USDG",     Ethereum.PYUSD, PAXOS_PYUSD_USDG);
-        integrations[35] = _createTransferAssetIntegration("PAXOS_TRANSFER-USDG_PYUSD",     Ethereum.USDG,  PAXOS_USDG_PYUSD);
-        integrations[36] = _createTransferAssetIntegration("PAXOS_TRANSFER-USDG_ROBINHOOD", Ethereum.USDG, PAXOS_USDG_ROBINHOOD);
+        integrations[35] = _createUniswapV4LpIntegration("UNISWAP_V4_LP-USDS_USDG",  USDS_USDG_POOL_ID);
+        integrations[36] = _createUniswapV4LpIntegration("UNISWAP_V4_LP-RLUSD_USDS", RLUSD_USDS_POOL_ID);
 
-        integrations[37] = _createOTCIntegration("OTC-BINANCE", BINANCE_EXCHANGE, Ethereum.USDT, Ethereum.USDC);
+        integrations[37] = _createUniswapV4SwapIntegration("UNISWAP_V4_SWAP-USDS_USDG",  USDS_USDG_POOL_ID,  2_000_000e18);
+        integrations[38] = _createUniswapV4SwapIntegration("UNISWAP_V4_SWAP-RLUSD_USDS", RLUSD_USDS_POOL_ID, 2_000_000e18);
 
-        integrations[38] = _createUniswapV4LpIntegration("UNISWAP_V4_LP-USDS_USDG",  USDS_USDG_POOL_ID);
-        integrations[39] = _createUniswapV4LpIntegration("UNISWAP_V4_LP-RLUSD_USDS", RLUSD_USDS_POOL_ID);
+        integrations[39] = _createCurveSwapIntegration("CURVE_SWAP-USDCRLUSD", CURVE_USDC_RLUSD);
 
-        integrations[40] = _createUniswapV4SwapIntegration("UNISWAP_V4_SWAP-USDS_USDG",  USDS_USDG_POOL_ID,  2_000_000e18);
-        integrations[41] = _createUniswapV4SwapIntegration("UNISWAP_V4_SWAP-RLUSD_USDS", RLUSD_USDS_POOL_ID, 2_000_000e18);
+        integrations[40] = _createTransferAssetIntegration("BRIDGE_TRANSFER-USDC_OUSD", Ethereum.USDC, Ethereum.BRIDGE_USDC_DEPOSIT);
+        integrations[41] = _createTransferAssetIntegration("BRIDGE_TRANSFER-OUSD_USDC", Ethereum.OUSD, Ethereum.BRIDGE_OUSD_DEPOSIT);
 
-        integrations[42] = _createCurveSwapIntegration("CURVE_SWAP-USDCRLUSD", CURVE_USDC_RLUSD);
+        integrations[42] = _createUniswapV4LpIntegration("UNISWAP_V4_LP-OUSD_USDS", OUSD_USDS_POOL_ID);
 
-        integrations[43] = _createTransferAssetIntegration("BRIDGE_TRANSFER-USDC_OUSD", Ethereum.USDC, Ethereum.BRIDGE_USDC_DEPOSIT);
-        integrations[44] = _createTransferAssetIntegration("BRIDGE_TRANSFER-OUSD_USDC", Ethereum.OUSD, Ethereum.BRIDGE_OUSD_DEPOSIT);
-
-        integrations[45] = _createUniswapV4LpIntegration("UNISWAP_V4_LP-OUSD_USDS", OUSD_USDS_POOL_ID);
-
-        integrations[46] = _createUniswapV4SwapIntegration("UNISWAP_V4_SWAP-OUSD_USDS", OUSD_USDS_POOL_ID, 2_000_000e18);
+        integrations[43] = _createUniswapV4SwapIntegration("UNISWAP_V4_SWAP-OUSD_USDS", OUSD_USDS_POOL_ID, 2_000_000e18);
     }
 
     function _getPreExecutionIntegrationsBasicPsm3(
@@ -4138,30 +4113,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     }
 
     function _getPreExecutionIntegrationsArbitrumOne() internal view returns (SLLIntegration[] memory integrations) {
-        SLLIntegration[] memory basicIntegrations = _getPreExecutionIntegrationsBasicPsm3(Arbitrum.PSM3, Arbitrum.USDC, Arbitrum.USDS, Arbitrum.SUSDS);
-
-        integrations = new SLLIntegration[](basicIntegrations.length + 2);
-
-        for (uint256 i = 0; i < basicIntegrations.length; ++i) {
-            integrations[i] = basicIntegrations[i];
-        }
-
-        // Onboarded in the 2026-07-02 spell (live on-chain, so part of the pre-execution state).
-        integrations[integrations.length - 2] = _createLayerZeroTransferIntegration({
-            label                 : "LAYERZERO_TRANSFER-USDT0_ETHEREUM",
-            oftAddress            : USDT0_OFT_ARBITRUM,
-            destinationEndpointId : LZ_EID_ETHEREUM,
-            destinationChainId    : ChainIdUtils.Ethereum(),
-            destinationOftAddress : USDT_OFT,
-            destinationAsset      : Ethereum.USDT,
-            destinationReceiver   : Ethereum.ALM_PROXY,
-            sourceChainId         : ChainIdUtils.ArbitrumOne(),
-            sourceEndpointId      : LZ_EID_ARBITRUM
-        });
-
-        integrations[integrations.length - 1] = _createSparkVaultV2Integration("SPARK_VAULT_V2-SPUSDT", Arbitrum.SPARK_VAULT_V2_SPUSDT);
-
-        return integrations;
+        return _getPreExecutionIntegrationsBasicPsm3(Arbitrum.PSM3, Arbitrum.USDC, Arbitrum.USDS, Arbitrum.SUSDS);
     }
 
     function _getPreExecutionIntegrationsBase() internal view returns (SLLIntegration[] memory integrations) {
@@ -4270,8 +4222,6 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     ) internal view returns (SLLIntegration[] memory newIntegrations) {
         // The 2026-12-17 spell moves spUSDC onto its own PAU (it zeroes the spUSDC take and USDC transfer keys on the
         // Spark Liquidity Layer) and onboards the Sentora x Spark PYUSD vault.
-        // The 2026-12-03 spell (spUSDT take and USDT transfer keys, USDT0 LayerZero routes) is pending on-chain; its
-        // removals move to the pre-execution list once it executes.
         newIntegrations = new SLLIntegration[](integrations.length);
 
         uint256 index;
@@ -4299,8 +4249,6 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         SLLIntegration[] memory integrations
     ) internal view returns (SLLIntegration[] memory newIntegrations) {
         // The 2026-12-17 spell only changes existing keys on Arbitrum (PSM3 USDC withdraw to unlimited).
-        // The 2026-12-03 spell (spUSDT take and USDT0 transfer keys, USDT0 LayerZero route to Ethereum) is pending
-        // on-chain; its removals move to the pre-execution list once it executes.
         newIntegrations = new SLLIntegration[](integrations.length);
 
         for (uint256 i = 0; i < integrations.length; ++i) {
@@ -4703,16 +4651,16 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         return _getSLLPAUContext(chainId, false);
     }
 
-    function _getSLLPAUContext(uint256 chainId, bool isPostExecution) internal view returns (SLLPAUContext memory ctx) {
+    function _getSLLPAUContext(uint256 chainId, bool /* isPostExecution */) internal view returns (SLLPAUContext memory ctx) {
         if (chainId == ChainIdUtils.ArbitrumOne()) {
-            // The 2026-12-03 spell makes the Spark Planner Administered Agent the only actor on the PAU Administered
+            // The December 3, 2026 spell made the Spark Planner Administered Agent the only actor on the PAU Administered
             // Agent; the Planner hot wallet is the actor on the Spark Planner Administered Agent.
             return SLLPAUContext({
                 controller        : Arbitrum.PAU_CONTROLLER,
                 administeredAgent : Arbitrum.PAU_ADMINISTERED_AGENT,
-                allocator         : isPostExecution ? Arbitrum.PLANNER_WALLET : Arbitrum.ALM_RELAYER_MULTISIG,
+                allocator         : Arbitrum.PLANNER_WALLET,
                 revoker           : Arbitrum.ALM_FREEZER_MULTISIG,
-                plannerAgent      : isPostExecution ? Arbitrum.PLANNER_ADMINISTERED_AGENT : address(0)
+                plannerAgent      : Arbitrum.PLANNER_ADMINISTERED_AGENT
             });
         } else if (chainId == ChainIdUtils.Base()) {
             return SLLPAUContext({

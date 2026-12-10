@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0
 pragma solidity ^0.8.34;
 
-import { Vm, VmSafe } from "../../../lib/forge-std/src/Vm.sol";
+import { VmSafe } from "../../../lib/forge-std/src/Vm.sol";
 
 import { IERC20 }                   from "../../../lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import { IERC4626 }                 from "../../../lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol";
@@ -27,12 +27,10 @@ import { ISwapAssetFacet }          from "../../../lib/diamond-pau/src/facets/sw
 import { ITransferAssetController } from "../../../lib/diamond-pau/src/facets/transfer-asset/ITransferAssetController.sol";
 import { ITransferAssetFacet }      from "../../../lib/diamond-pau/src/facets/transfer-asset/ITransferAssetFacet.sol";
 
-import { Ethereum as SkyEthereum } from "../../../lib/sky-pau-registry/src/Ethereum.sol";
-
-import { Arbitrum }  from "../../../lib/spark-address-registry/src/Arbitrum.sol";
-import { Base }      from "../../../lib/spark-address-registry/src/Base.sol";
-import { Ethereum }  from "../../../lib/spark-address-registry/src/Ethereum.sol";
-import { XLayer }    from "../../../lib/spark-address-registry/src/XLayer.sol";
+import { Arbitrum } from "../../../lib/spark-address-registry/src/Arbitrum.sol";
+import { Base }     from "../../../lib/spark-address-registry/src/Base.sol";
+import { Ethereum } from "../../../lib/spark-address-registry/src/Ethereum.sol";
+import { XLayer }   from "../../../lib/spark-address-registry/src/XLayer.sol";
 
 import { IALMProxy }         from "../../../lib/spark-alm-controller/src/interfaces/IALMProxy.sol";
 import { IRateLimits }       from "../../../lib/spark-alm-controller/src/interfaces/IRateLimits.sol";
@@ -40,17 +38,13 @@ import { ForeignController } from "../../../lib/spark-alm-controller/src/Foreign
 import { MainnetController } from "../../../lib/spark-alm-controller/src/MainnetController.sol";
 import { RateLimitHelpers }  from "../../../lib/spark-alm-controller/src/RateLimitHelpers.sol";
 
-import { IExecutor } from "../../../lib/spark-gov-relay/src/interfaces/IExecutor.sol";
-
 import { ReserveConfiguration } from "../../../lib/sparklend-v1-core/contracts/protocol/libraries/configuration/ReserveConfiguration.sol";
 
 import { CCTPForwarder } from "../../../lib/xchain-helpers/src/forwarders/CCTPForwarder.sol";
 
 import { Bridge }                from "../../../lib/xchain-helpers/src/testing/Bridge.sol";
 import { Domain, DomainHelpers } from "../../../lib/xchain-helpers/src/testing/Domain.sol";
-import { ArbitrumBridgeTesting } from "../../../lib/xchain-helpers/src/testing/bridges/ArbitrumBridgeTesting.sol";
 import { CCTPV2BridgeTesting }   from "../../../lib/xchain-helpers/src/testing/bridges/CCTPV2BridgeTesting.sol";
-import { OptimismBridgeTesting } from "../../../lib/xchain-helpers/src/testing/bridges/OptimismBridgeTesting.sol";
 
 import { ChainIdUtils } from "../../libraries/ChainIdUtils.sol";
 
@@ -190,48 +184,6 @@ interface ISpUsdcPauControllerLike is
     ITransferAssetController
 {}
 
-// The December 3, 2026 spell (sparkdotfi/spark-spells#213) is handed to Sky but not executed at the fork block. The
-// tests that depend on its state (Items 1, 2 and 5) execute it first: the Sky Core spell's pre-requirement, the Spark
-// StarGuard plot and exec, then the three relayed foreign payloads.
-library December3Spell {
-
-    Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
-
-    address internal constant ETHEREUM_PAYLOAD = 0x369179a14F5911DFD5EA84893D39b3BD66dC6e64;
-
-    function executeOnEthereum() internal {
-        // Pre-requirement 9 of the December 3, 2026 spell: the Sky Core spell registers SwapAssetFacet on the Sky Beacon.
-        vm.prank(Ethereum.PAUSE_PROXY);
-        BeaconConfig.setSwapAssetIntegration(SkyEthereum.BEACON, SkyEthereum.SWAP_ASSET_FACET);
-
-        vm.prank(Ethereum.PAUSE_PROXY);
-        IStarGuardLike(Ethereum.SPARK_STAR_GUARD).plot({
-            addr_ : ETHEREUM_PAYLOAD,
-            tag_  : ETHEREUM_PAYLOAD.codehash
-        });
-
-        vm.mockCall(
-            ETHEREUM_PAYLOAD,
-            abi.encodeWithSelector(SparkPayloadEthereum.isExecutable.selector),
-            abi.encode(true)
-        );
-
-        IStarGuardLike(Ethereum.SPARK_STAR_GUARD).exec();
-    }
-
-    function executeQueuedActionsSet(IExecutor executor) internal {
-        uint256 actionsSetId  = executor.actionsSetCount() - 1;
-        uint256 prevTimestamp = block.timestamp;
-
-        vm.warp(executor.getActionsSetById(actionsSetId).executionTime);
-
-        executor.execute(actionsSetId);
-
-        vm.warp(prevTimestamp);
-    }
-
-}
-
 contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
     using DomainHelpers for Domain;
@@ -327,7 +279,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
     constructor() {
         _spellId   = 20261217;
-        _blockDate = 1796827165;  // Dec-09-2026 02:39:25 PM +UTC
+        _blockDate = 1796884200;  // Dec-10-2026 06:30:00 AM +UTC
     }
 
     function setUp() public override {
@@ -467,7 +419,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         uint256 vaultBalance = eth_usdc.balanceOf(Ethereum.SPARK_VAULT_V2_SPUSDC);
 
-        assertEq(vaultBalance,                               9_987_974.730245e6);
+        assertEq(vaultBalance,                               10_000_065.185742e6);
         assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy), 0);
 
         _assertUnlimitedRateLimit(address(eth_spUSDCPAU_rateLimits), ISparkVaultFacet(Ethereum.SPARK_VAULT_FACET).getTakeRateLimitKey(Ethereum.SPARK_VAULT_V2_SPUSDC));
@@ -503,8 +455,6 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     }
 
     function test_ETHEREUM_spUsdcPau_susdcBacking() external onChain(ChainIdUtils.Ethereum()) {
-        _executeDecember3Spell();
-
         _warpToForkBlock(ChainIdUtils.Ethereum());
 
         uint256 assetsOutstanding = eth_spUsdc.assetsOutstanding();
@@ -519,15 +469,16 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         uint256 swapLimit = eth_legacy_rateLimits.getCurrentRateLimit(swapKey);
 
-        assertEq(assetsOutstanding,  191_880_036.225935e6);
-        assertEq(totalAssets,        201_868_010.956180e6);
-        assertEq(sllSusdsShares,     394_947_721.857198971099845506e18);  // After the December 3, 2026 spell moved the spUSDT backing
-        assertEq(pauSusdcShares,     23_345_610.591020820643940816e18);   // Backing of X Layer spUSDC
-        assertEq(expectedSusdsSpent, 171_447_446.109270906496450753e18);
-        assertEq(expectedSusdcMint,  171_447_446.109270906496450752e18);
+        assertEq(assetsOutstanding,  191_721_505.582162e6);
+        assertEq(totalAssets,        201_721_570.767904e6);
+        assertEq(sllSusdsShares,     185_671_319.447829100831101235e18);
+        assertEq(pauSusdcShares,     23_179_866.344730174563121748e18);   // Backing of X Layer spUSDC
+        assertEq(expectedSusdsSpent, 171_294_242.078037246980367903e18);
+        assertEq(expectedSusdcMint,  171_294_242.078037246980367902e18);
         assertEq(swapLimit,          1_000_000_000e6);
 
-        assertEq(eth_usds.balanceOf(Ethereum.ALM_PROXY),  0);
+        // USDS dust left on the Spark Liquidity Layer by the relayer's swaps since the December 3, 2026 spell executed.
+        assertEq(eth_usds.balanceOf(Ethereum.ALM_PROXY),  89.126754044273563899e18);
         assertEq(eth_usdc.balanceOf(Ethereum.ALM_PROXY),  0);
         assertEq(eth_susdc.balanceOf(Ethereum.ALM_PROXY), 0);
 
@@ -535,9 +486,10 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         _warpToForkBlock(ChainIdUtils.Ethereum());
 
-        // The Spark Liquidity Layer spent sUSDS worth the outstanding assets and holds no USDS, USDC or sUSDC.
+        // The Spark Liquidity Layer spent sUSDS worth the outstanding assets, swapped exactly that much USDS and holds
+        // no USDC or sUSDC; the USDS dust is untouched.
         assertEq(eth_susds.balanceOf(Ethereum.ALM_PROXY), sllSusdsShares - expectedSusdsSpent);
-        assertEq(eth_usds.balanceOf(Ethereum.ALM_PROXY),  0);
+        assertEq(eth_usds.balanceOf(Ethereum.ALM_PROXY),  89.126754044273563899e18);
         assertEq(eth_usdc.balanceOf(Ethereum.ALM_PROXY),  0);
         assertEq(eth_susdc.balanceOf(Ethereum.ALM_PROXY), 0);
 
@@ -595,15 +547,13 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     }
 
     function test_ETHEREUM_payloadExecution() external onChain(ChainIdUtils.Ethereum()) {
-        _executeDecember3Spell();
-
         _warpToForkBlock(ChainIdUtils.Ethereum());
 
         uint256 assetsOutstanding = eth_spUsdc.assetsOutstanding();
         uint256 sllSusdsShares    = eth_susds.balanceOf(Ethereum.ALM_PROXY);
 
-        assertEq(assetsOutstanding, 191_880_036.225935e6);
-        assertEq(sllSusdsShares,    394_947_721.857198971099845506e18);
+        assertEq(assetsOutstanding, 191_721_505.582162e6);
+        assertEq(sllSusdsShares,    185_671_319.447829100831101235e18);
 
         // Prank as the ALM Relayer Multisig and redeem all of the SLL's sUSDS shares.
         vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
@@ -652,8 +602,6 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     /**********************************************************************************************/
 
     function test_ETHEREUM_spUsdtPau_rateLimits() external onChain(ChainIdUtils.Ethereum()) {
-        _executeDecember3Spell();
-
         bytes32 initiateUsdsKey = _ethSll_swapAsset_initiateKey(Ethereum.USDS, Ethereum.USDT);
         bytes32 initiateUsdtKey = _ethSll_swapAsset_initiateKey(Ethereum.USDT, Ethereum.USDS);
         bytes32 completeUsdtKey = _ethSpUsdt_swapAsset_completeKey(Ethereum.USDT, Ethereum.USDS);
@@ -704,8 +652,6 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     }
 
     function test_ETHEREUM_sllPau_swapAtRaisedLimits() external onChain(ChainIdUtils.Ethereum()) {
-        _executeDecember3Spell();
-
         _executeAllPayloadsAndBridges();
 
         deal(Ethereum.USDS, Ethereum.ALM_PROXY,            25_000_000.000001e18);
@@ -918,11 +864,11 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         uint256 xlayerBalanceBefore = xlayerUsdc.balanceOf(XLayer.SPUSDC_PAU_ALM_PROXY);
 
-        // Circle tops up the X Layer USDC minter allowance off-chain (21,227,372.129334 USDC at the fork block); the
+        // Circle tops up the X Layer USDC minter allowance off-chain (20,322,113.581302 USDC at the fork block); the
         // fork raises it so the whole transfer mints in one relay.
         address xlayerTokenMinter = ITokenMessengerLike(xlayer_spUSDCPAU_controller.cctp_cctp()).localMinter();
 
-        assertEq(IFiatTokenLike(XLayer.USDC).minterAllowance(xlayerTokenMinter), 21_227_372.129334e6);
+        assertEq(IFiatTokenLike(XLayer.USDC).minterAllowance(xlayerTokenMinter), 20_322_113.581302e6);
 
         vm.prank(IFiatTokenLike(XLayer.USDC).masterMinter());
         IFiatTokenLike(XLayer.USDC).configureMinter(xlayerTokenMinter, 50_000_000e6);
@@ -1087,6 +1033,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertGe(IMorpho(Ethereum.MORPHO).position(Id.wrap(CBBTC_PYUSD_MARKET_ID), address(0xdead)).supplyShares, 1e12);
         assertGe(IMorpho(Ethereum.MORPHO).market(Id.wrap(CBBTC_PYUSD_MARKET_ID)).totalSupplyAssets,               1e6);
+        assertGe(IMorpho(Ethereum.MORPHO).market(Id.wrap(CBBTC_PYUSD_MARKET_ID)).totalBorrowAssets,               0.9e6);
     }
 
     function test_ETHEREUM_sentoraPyusdVaultAdapterConfig() external onChain(ChainIdUtils.Ethereum()) {
@@ -1138,8 +1085,6 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     /**********************************************************************************************/
 
     function test_ARBITRUM_spUsdtPau_rateLimits() external onChain(ChainIdUtils.ArbitrumOne()) {
-        _executeDecember3Spell();
-
         bytes32 takeKey      = ISparkVaultController(Arbitrum.SPUSDT_PAU_CONTROLLER).sparkVault_getTakeRateLimitKey(Arbitrum.SPARK_VAULT_V2_SPUSDT);
         bytes32 transferKey  = ITransferAssetController(Arbitrum.SPUSDT_PAU_CONTROLLER).transferAsset_getTransferRateLimitKey(Arbitrum.USDT0, Arbitrum.SPARK_VAULT_V2_SPUSDT);
         bytes32 layerZeroKey = ILayerZeroController(Arbitrum.SPUSDT_PAU_CONTROLLER).layerZero_getTransferRateLimitKey(
@@ -1290,13 +1235,11 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     }
 
     function test_ARBITRUM_sll_pauCctpV2_rateLimitEnforced() external onChain(ChainIdUtils.ArbitrumOne()) {
-        _executeDecember3Spell();
-
         _executeAllPayloadsAndBridges();
 
         deal(Arbitrum.USDC, Arbitrum.ALM_PROXY, 50_000_000e6 + 1, true);
 
-        // The December 3, 2026 spell makes the Spark Planner Administered Agent the only actor on the PAU Administered
+        // The December 3, 2026 spell made the Spark Planner Administered Agent the only actor on the PAU Administered
         // Agent, so the allocator reaches the controller through it.
         vm.expectRevert("RateLimits/rate-limit-exceeded");
         _callAsAgent(
@@ -1309,7 +1252,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         );
 
         // The full maximum reaches the Ethereum Spark Liquidity Layer ALM Proxy.
-        _bridgeUSDCToMainnet_pau(50_000_000e6, ChainIdUtils.ArbitrumOne(), address(arb_sllPau_controller), true);
+        _bridgeUSDCToMainnet_pau(50_000_000e6, ChainIdUtils.ArbitrumOne(), address(arb_sllPau_controller));
     }
 
     // Circle paused CCTP V1 on 2026-12-01 by setting its per-message burn limit to zero. The legacy controller splits a
@@ -1515,10 +1458,12 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertGe(vault.totalAssets(), 1e6);
 
-        // All three markets are seeded: 1 USDT0 supplied for 0xdEaD, 0.9 USDT0 borrowed (90% utilization).
-        _assertMorphoMarketSeed(XLAYER_MORPHO, SPUSDT_USDT0_MARKET_ID, spUsdtMarket);
-        _assertMorphoMarketSeed(XLAYER_MORPHO, SPUSDC_USDT0_MARKET_ID, spUsdcMarket);
-        _assertMorphoMarketSeed(XLAYER_MORPHO, XBTC_USDT0_MARKET_ID,   xbtcMarket);
+        // All three markets are seeded: 1 USDT0 supplied for 0xdEaD, 0.9 USDT0 borrowed (90% utilization). A third
+        // party supplied 100 USDT0 to the spUSDC and spUSDT markets on December 9, 2026 (X Layer blocks 78,060,779 and
+        // 78,060,806), on top of the seed.
+        _assertMorphoMarketSeed(XLAYER_MORPHO, SPUSDT_USDT0_MARKET_ID, spUsdtMarket, 100_922_759_783_927);
+        _assertMorphoMarketSeed(XLAYER_MORPHO, SPUSDC_USDT0_MARKET_ID, spUsdcMarket, 100_922_759_783_927);
+        _assertMorphoMarketSeed(XLAYER_MORPHO, XBTC_USDT0_MARKET_ID,   xbtcMarket,   1e12);
     }
 
     function test_XLAYER_usdt0VaultAdapterConfig() external onChain(ChainIdUtils.XLayer()) {
@@ -1753,8 +1698,6 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     }
 
     function test_BASE_sll_pauCctpV2_rateLimit() external onChain(ChainIdUtils.Base()) {
-        _executeDecember3Spell();
-
         bytes32 domainKey    = base_sllPau_controller.cctp_getToDomainRateLimitKey(CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM);
         bytes32 aggregateKey = base_sllPau_controller.cctp_toCCTPRateLimitKey();
 
@@ -1803,49 +1746,16 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     /*** E2E                                                                                    ***/
     /**********************************************************************************************/
 
-    // The flow needs the December 3, 2026 spell (LayerZero and SwapAsset on the spUSDT PAUs) and this spell's limits.
+    // The flow needs this spell's limits (Item 2), so the payloads execute first.
     function test_E2E_spUsdtPau_ethereumArbitrumXLayerFullFlow() external override {
-        _executeDecember3Spell();
-
         _executeAllPayloadsAndBridges();
 
         _runSpUsdtPauE2E();
     }
 
-    // The December 3, 2026 spell routes the Arbitrum PAU allocator through the Spark Planner Administered Agent, which
-    // the harness models as the post-execution context; both legs run against that state.
-    function test_E2E_sparkLiquidityLayerCCTPCrossChainSetup() external override {
-        _executeDecember3Spell();
-
-        _runE2ESLLCrossChainTestForAllDomains({ isPostExecution: true });
-
-        _executeAllPayloadsAndBridges();
-
-        _runE2ESLLCrossChainTestForAllDomains({ isPostExecution: true });
-    }
-
     /**********************************************************************************************/
     /*** Helpers                                                                                ***/
     /**********************************************************************************************/
-
-    function _executeDecember3Spell() internal {
-        uint256 activeFork = vm.activeFork();
-
-        chainData[ChainIdUtils.Ethereum()].domain.selectFork();
-
-        December3Spell.executeOnEthereum();
-
-        ArbitrumBridgeTesting.relayMessagesToDestination(chainData[ChainIdUtils.ArbitrumOne()].bridges[0], true);
-        December3Spell.executeQueuedActionsSet(chainData[ChainIdUtils.ArbitrumOne()].executor);
-
-        OptimismBridgeTesting.relayMessagesToDestination(chainData[ChainIdUtils.Base()].bridges[0], true);
-        December3Spell.executeQueuedActionsSet(chainData[ChainIdUtils.Base()].executor);
-
-        OptimismBridgeTesting.relayMessagesToDestination(chainData[ChainIdUtils.XLayer()].bridges[0], true);
-        December3Spell.executeQueuedActionsSet(chainData[ChainIdUtils.XLayer()].executor);
-
-        vm.selectFork(activeFork);
-    }
 
     function _assertOnlyRoleMember(address target, bytes32 role, address account) internal view {
         assertEq(IAccessControlEnumerable(target).getRoleMemberCount(role), 1);
@@ -1886,6 +1796,15 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     }
 
     function _assertMorphoMarketSeed(address morpho, bytes32 marketId, MarketParams memory expectedParams) internal view {
+        _assertMorphoMarketSeed(morpho, marketId, expectedParams, 1e12);
+    }
+
+    function _assertMorphoMarketSeed(
+        address             morpho,
+        bytes32             marketId,
+        MarketParams memory expectedParams,
+        uint256             expectedTotalSupplyShares
+    ) internal view {
         MarketParams memory params = IMorpho(morpho).idToMarketParams(Id.wrap(marketId));
 
         assertEq(params.loanToken,       expectedParams.loanToken);
@@ -1896,7 +1815,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(IMorpho(morpho).position(Id.wrap(marketId), address(0xdead)).supplyShares, 1e12);
 
-        assertEq(IMorpho(morpho).market(Id.wrap(marketId)).totalSupplyShares, 1e12);
+        assertEq(IMorpho(morpho).market(Id.wrap(marketId)).totalSupplyShares, expectedTotalSupplyShares);
         assertEq(IMorpho(morpho).market(Id.wrap(marketId)).totalBorrowShares, 0.9e12);
 
         assertGe(IMorpho(morpho).market(Id.wrap(marketId)).totalSupplyAssets, 1e6);
@@ -1946,7 +1865,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         });
     }
 
-    // The facets' pure key getters, so the keys can be read before the December 3, 2026 spell enables the integrations.
+    // The facets' pure key getters.
     function _ethSll_swapAsset_initiateKey(address assetOut, address assetIn) internal pure returns (bytes32) {
         return ISwapAssetFacet(Ethereum.SWAP_ASSET_FACET).getInitiateSwapRateLimitKey(assetOut, Ethereum.SPUSDT_PAU_ALM_PROXY, Ethereum.SPUSDT_PAU_CONTROLLER, assetIn);
     }
@@ -1990,7 +1909,7 @@ contract SparkEthereum_20261217_SparklendTests is SparklendTests {
 
     constructor() {
         _spellId   = 20261217;
-        _blockDate = 1796827165;  // Dec-09-2026 02:39:25 PM +UTC
+        _blockDate = 1796884200;  // Dec-10-2026 06:30:00 AM +UTC
     }
 
     /**********************************************************************************************/
@@ -2144,7 +2063,7 @@ contract SparkEthereum_20261217_SpellTests is SpellTests {
 
     constructor() {
         _spellId   = 20261217;
-        _blockDate = 1796827165;  // Dec-09-2026 02:39:25 PM +UTC
+        _blockDate = 1796884200;  // Dec-10-2026 06:30:00 AM +UTC
     }
 
     function test_ETHEREUM_sparkTreasury_grants() external onChain(ChainIdUtils.Ethereum()) {
@@ -2154,7 +2073,7 @@ contract SparkEthereum_20261217_SpellTests is SpellTests {
         uint256 foundationBalanceBefore      = usds.balanceOf(Ethereum.SPARK_FOUNDATION_MULTISIG);
         uint256 assetFoundationBalanceBefore = usds.balanceOf(Ethereum.SPARK_ASSET_FOUNDATION_MULTISIG);
 
-        assertEq(sparkProxyBalanceBefore,      52_273_193.205806286854722044e18);
+        assertEq(sparkProxyBalanceBefore,      44_591_674.205806286854722044e18);
         assertEq(foundationBalanceBefore,      2_097_220.8122e18);
         assertEq(assetFoundationBalanceBefore, 290_000e18);
 
