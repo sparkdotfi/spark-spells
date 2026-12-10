@@ -15,6 +15,8 @@ import { BeaconConfig } from "../../../lib/diamond-pau/src/libraries/BeaconConfi
 import { IController }             from "../../../lib/diamond-pau/src/interfaces/IController.sol";
 import { IEnumerableIntegrations } from "../../../lib/diamond-pau/src/interfaces/IEnumerableIntegrations.sol";
 
+import { IAaveController }          from "../../../lib/diamond-pau/src/facets/aave/IAaveController.sol";
+import { IAaveFacet }               from "../../../lib/diamond-pau/src/facets/aave/IAaveFacet.sol";
 import { ICCTPController }          from "../../../lib/diamond-pau/src/facets/cctp/ICCTPController.sol";
 import { ICCTPFacet }               from "../../../lib/diamond-pau/src/facets/cctp/ICCTPFacet.sol";
 import { IERC4626Controller }       from "../../../lib/diamond-pau/src/facets/erc4626/IERC4626Controller.sol";
@@ -176,6 +178,14 @@ interface ISparkVaultLike is ISparkVaultV2Like {
 
 }
 
+interface IATokenLike {
+
+    function POOL() external view returns (address);
+
+    function UNDERLYING_ASSET_ADDRESS() external view returns (address);
+
+}
+
 interface ISpUsdcPauControllerLike is
     IController,
     ICCTPController,
@@ -190,6 +200,8 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
     bytes32 internal constant ALLOCATOR_ROLE     = keccak256("ALLOCATOR_ROLE");
     bytes32 internal constant DEFAULT_ADMIN_ROLE = 0x00;
+
+    address internal constant AAVE_CORE_POOL = 0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2;
 
     uint32 internal constant CCTP_DOMAIN_ID_XLAYER = 37;
 
@@ -1078,6 +1090,133 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         _assertRoleEvent(sentinelLogs[1], SOTER_SENTINEL_2,                  true);
         _assertRoleEvent(sentinelLogs[2], SENTORA_SAFE,                      true);
         _assertRoleEvent(sentinelLogs[3], SPARK_SENTINEL,                    true);
+    }
+
+    /**********************************************************************************************/
+    /*** Ethereum - Item 11: Aave v3 Core USDT on the spUSDT PAU                                ***/
+    /**********************************************************************************************/
+
+    function test_ETHEREUM_spUsdtPau_aaveIntegration() external onChain(ChainIdUtils.Ethereum()) {
+        IEnumerableIntegrations beacon     = IEnumerableIntegrations(Ethereum.SPARK_BEACON);
+        IEnumerableIntegrations controller = IEnumerableIntegrations(Ethereum.SPUSDT_PAU_CONTROLLER);
+
+        assertEq(beacon.getConfig(BeaconConfig.AAVE_INTEGRATION).facet, address(0));
+
+        assertEq(controller.integrations().length, 5);
+
+        assertEq(controller.getConfig(BeaconConfig.ERC4626_INTEGRATION).facet,        Ethereum.ERC4626_FACET);
+        assertEq(controller.getConfig(BeaconConfig.SPARK_VAULT_INTEGRATION).facet,    Ethereum.SPARK_VAULT_FACET);
+        assertEq(controller.getConfig(BeaconConfig.TRANSFER_ASSET_INTEGRATION).facet, Ethereum.TRANSFER_ASSET_FACET);
+        assertEq(controller.getConfig(BeaconConfig.LAYER_ZERO_INTEGRATION).facet,     Ethereum.LAYERZERO_FACET);
+        assertEq(controller.getConfig(BeaconConfig.SWAP_ASSET_INTEGRATION).facet,     Ethereum.SWAP_ASSET_FACET);
+        assertEq(controller.getConfig(BeaconConfig.AAVE_INTEGRATION).facet,           address(0));
+
+        _executeAllPayloadsAndBridges();
+
+        assertEq(beacon.getConfig(BeaconConfig.AAVE_INTEGRATION).facet, Ethereum.AAVE_FACET);
+
+        assertEq(controller.integrations().length, 6);
+
+        assertEq(controller.getConfig(BeaconConfig.AAVE_INTEGRATION).facet, Ethereum.AAVE_FACET);
+
+        _assertIntegrationEnabled(Ethereum.SPUSDT_PAU_CONTROLLER, BeaconConfig.buildAaveIntegration(Ethereum.AAVE_FACET));
+
+        assertEq(IAaveController(Ethereum.SPUSDT_PAU_CONTROLLER).aave_VERSION(), "1.0.0");
+
+        // Same max slippage as the Spark Liquidity Layer sets on its aTokens.
+        assertEq(IAaveController(Ethereum.SPUSDT_PAU_CONTROLLER).aave_getMaxSlippage(Ethereum.ATOKEN_CORE_USDT), 0.99999e18);
+    }
+
+    function test_ETHEREUM_spUsdtPau_aaveRateLimits() external onChain(ChainIdUtils.Ethereum()) {
+        assertEq(IATokenLike(Ethereum.ATOKEN_CORE_USDT).POOL(),                     AAVE_CORE_POOL);
+        assertEq(IATokenLike(Ethereum.ATOKEN_CORE_USDT).UNDERLYING_ASSET_ADDRESS(), Ethereum.USDT);
+
+        bytes32 depositKey  = IAaveFacet(Ethereum.AAVE_FACET).getDepositRateLimitKey(Ethereum.ATOKEN_CORE_USDT, AAVE_CORE_POOL, Ethereum.USDT);
+        bytes32 withdrawKey = IAaveFacet(Ethereum.AAVE_FACET).getWithdrawRateLimitKey(Ethereum.ATOKEN_CORE_USDT, AAVE_CORE_POOL);
+
+        assertEq(depositKey,  0x157b5e5224713cfe8461fe7361064ad31d6e91e3232149ca5da58c3ef460a3ca);
+        assertEq(withdrawKey, 0x0710a596a0836109faa4cd306e3c4312e65ceecab9a50aacc1eb0633a7262442);
+
+        _assertRateLimit(Ethereum.SPUSDT_PAU_RATE_LIMITS, depositKey,  0, 0);
+        _assertRateLimit(Ethereum.SPUSDT_PAU_RATE_LIMITS, withdrawKey, 0, 0);
+
+        _executeAllPayloadsAndBridges();
+
+        _assertRateLimit(Ethereum.SPUSDT_PAU_RATE_LIMITS, depositKey, 100_000_000e6, uint256(500_000_000e6) / 1 days);
+        _assertUnlimitedRateLimit(Ethereum.SPUSDT_PAU_RATE_LIMITS, withdrawKey);
+    }
+
+    function test_ETHEREUM_spUsdtPau_aaveDepositAndWithdraw() external onChain(ChainIdUtils.Ethereum()) {
+        _executeAllPayloadsAndBridges();
+
+        IERC20 aUsdt = IERC20(Ethereum.ATOKEN_CORE_USDT);
+
+        bytes32 depositKey  = IAaveFacet(Ethereum.AAVE_FACET).getDepositRateLimitKey(Ethereum.ATOKEN_CORE_USDT, AAVE_CORE_POOL, Ethereum.USDT);
+        bytes32 withdrawKey = IAaveFacet(Ethereum.AAVE_FACET).getWithdrawRateLimitKey(Ethereum.ATOKEN_CORE_USDT, AAVE_CORE_POOL);
+
+        deal(Ethereum.USDT, Ethereum.SPUSDT_PAU_ALM_PROXY, 100_000_000e6 + 1);
+
+        assertEq(eth_usdt.balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY), 100_000_000e6 + 1);
+        assertEq(aUsdt.balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY),    0);
+
+        // 100,000,000.000001 USDT exceeds the deposit limit.
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        _callAsAgent(
+            Ethereum.ALM_RELAYER_MULTISIG,
+            Ethereum.PLANNER_ADMINISTERED_AGENT,
+            Ethereum.SPARK_ADMINISTERED_AGENT,
+            Ethereum.SPUSDT_PAU_CONTROLLER,
+            abi.encodeCall(IAaveController.aave_deposit, (Ethereum.ATOKEN_CORE_USDT, 100_000_000e6 + 1)),
+            0
+        );
+
+        // The full maximum deposits in one call.
+        _callAsAgent(
+            Ethereum.ALM_RELAYER_MULTISIG,
+            Ethereum.PLANNER_ADMINISTERED_AGENT,
+            Ethereum.SPARK_ADMINISTERED_AGENT,
+            Ethereum.SPUSDT_PAU_CONTROLLER,
+            abi.encodeCall(IAaveController.aave_deposit, (Ethereum.ATOKEN_CORE_USDT, 100_000_000e6)),
+            0
+        );
+
+        assertEq(eth_usdt.balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY), 1);
+        assertApproxEqAbs(aUsdt.balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY), 100_000_000e6, 1);
+
+        assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(depositKey),  0);
+        assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(withdrawKey), type(uint256).max);
+
+        // Withdrawals are unlimited and credit the deposit limit back.
+        _callAsAgent(
+            Ethereum.ALM_RELAYER_MULTISIG,
+            Ethereum.PLANNER_ADMINISTERED_AGENT,
+            Ethereum.SPARK_ADMINISTERED_AGENT,
+            Ethereum.SPUSDT_PAU_CONTROLLER,
+            abi.encodeCall(IAaveController.aave_withdraw, (Ethereum.ATOKEN_CORE_USDT, 40_000_000e6)),
+            0
+        );
+
+        assertEq(eth_usdt.balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY), 40_000_000e6 + 1);
+        assertApproxEqAbs(aUsdt.balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY), 60_000_000e6, 1);
+
+        assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(depositKey),  40_000_000e6);
+        assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(withdrawKey), type(uint256).max);
+
+        // The whole aUSDT balance withdraws in one call.
+        _callAsAgent(
+            Ethereum.ALM_RELAYER_MULTISIG,
+            Ethereum.PLANNER_ADMINISTERED_AGENT,
+            Ethereum.SPARK_ADMINISTERED_AGENT,
+            Ethereum.SPUSDT_PAU_CONTROLLER,
+            abi.encodeCall(IAaveController.aave_withdraw, (Ethereum.ATOKEN_CORE_USDT, type(uint256).max)),
+            0
+        );
+
+        assertApproxEqAbs(eth_usdt.balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY), 100_000_000e6 + 1, 1);
+        assertEq(aUsdt.balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY), 0);
+
+        assertApproxEqAbs(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(depositKey), 100_000_000e6, 1);
+        assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(withdrawKey),         type(uint256).max);
     }
 
     /**********************************************************************************************/

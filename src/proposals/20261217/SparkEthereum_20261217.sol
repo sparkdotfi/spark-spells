@@ -6,6 +6,8 @@ import { BeaconConfig } from "../../../lib/diamond-pau/src/libraries/BeaconConfi
 import { IController } from "../../../lib/diamond-pau/src/interfaces/IController.sol";
 import { IRateLimits } from "../../../lib/diamond-pau/src/interfaces/IRateLimits.sol";
 
+import { IAaveController }     from "../../../lib/diamond-pau/src/facets/aave/IAaveController.sol";
+import { IAaveFacet }          from "../../../lib/diamond-pau/src/facets/aave/IAaveFacet.sol";
 import { ICCTPFacet }          from "../../../lib/diamond-pau/src/facets/cctp/ICCTPFacet.sol";
 import { ILayerZeroFacet }     from "../../../lib/diamond-pau/src/facets/layer-zero/ILayerZeroFacet.sol";
 import { ISparkVaultFacet }    from "../../../lib/diamond-pau/src/facets/spark-vault/ISparkVaultFacet.sol";
@@ -41,6 +43,12 @@ interface IAccessControlsLike {
 
 }
 
+interface IATokenLike {
+
+    function POOL() external view returns (address);
+
+}
+
 interface ISparkVaultLike {
 
     function assetsOutstanding() external view returns (uint256);
@@ -67,6 +75,7 @@ interface ISPKLike {
  * @notice Spark Savings:
  *         - Move spUSDC onto the spUSDC Diamond PAU and back it with sUSDC converted from Spark Liquidity Layer sUSDS.
  *         - Raise the spUSDT rate limits set at deployment for the December 3, 2026 spell.
+ *         - Onboard Aave v3 Core USDT to the spUSDT PAU.
  *         Spark Liquidity Layer:
  *         - Remove the rate limits on Uniswap v4 withdrawals and raise the CCTP routes to Arbitrum and X Layer.
  *         - Onboard the Sentora x Spark PYUSD Morpho vault.
@@ -351,6 +360,31 @@ contract SparkEthereum_20261217 is SparkPayloadEthereum {
 
         // 10. Burn the SPK bought back with Spark revenue.
         ISPKLike(Ethereum.SPK).burn(Ethereum.SPARK_PROXY, SPK_BURN_AMOUNT);
+
+        // 11. Onboard Aave v3 Core USDT to the spUSDT PAU.
+
+        // 11.1 Register the Aave facet on the Spark Beacon and enable it on the spUSDT PAU.
+        BeaconConfig.setAaveIntegration(Ethereum.SPARK_BEACON, Ethereum.AAVE_FACET);
+
+        bytes32[] memory spUsdtPauIntegrationIds = new bytes32[](1);
+        spUsdtPauIntegrationIds[0] = BeaconConfig.AAVE_INTEGRATION;
+
+        IController(Ethereum.SPUSDT_PAU_CONTROLLER).updateIntegrations(spUsdtPauIntegrationIds);
+
+        // 11.2 Max slippage on aUSDT deposits, as on the Spark Liquidity Layer.
+        IAaveController(Ethereum.SPUSDT_PAU_CONTROLLER).aave_setMaxSlippage(Ethereum.ATOKEN_CORE_USDT, 0.99999e18);
+
+        // 11.3 Deposit and withdrawal limits.
+        address aaveCorePool = IATokenLike(Ethereum.ATOKEN_CORE_USDT).POOL();
+
+        spUsdtPauRateLimits.setRateLimitData(
+            IAaveFacet(Ethereum.AAVE_FACET).getDepositRateLimitKey(Ethereum.ATOKEN_CORE_USDT, aaveCorePool, Ethereum.USDT),
+            100_000_000e6,
+            uint256(500_000_000e6) / 1 days
+        );
+        spUsdtPauRateLimits.setUnlimitedRateLimitData(
+            IAaveFacet(Ethereum.AAVE_FACET).getWithdrawRateLimitKey(Ethereum.ATOKEN_CORE_USDT, aaveCorePool)
+        );
     }
 
     function _backSpUsdcPauWithSusdc(uint256 usdcAmount) internal {
