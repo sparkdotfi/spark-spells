@@ -199,8 +199,6 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     address internal constant SENTORA_SAFE                = 0x9e396dE3312D373b87F9BD8763fb48184b42aac0;  // Sentora: curator signer, allocator and sentinel
     address internal constant SOTER_SAFE_SIGNER           = 0xAB5710211458FC8d7E0Be628202F47DdbD3F38Eb;  // Soter Labs: curator signer
     address internal constant SENTORA_ALLOCATOR           = 0xC4Ba4e822C420452fe2BAB93211208D3CcBd79D3;  // Sentora EOA
-    address internal constant SOTER_SENTINEL              = 0xf5748bBeFa17505b2F7222B23ae11584932C908B;  // Soter Labs 2-of-3 Safe, sentinel on Ethereum and X Layer
-    address internal constant SOTER_SENTINEL_2            = 0xb5bFd4883256089Dc58D962b80ab7068e71E7c80;  // Soter Labs 2-of-3 Safe, alongside SOTER_SENTINEL
     address internal constant SPARK_SENTINEL              = 0x50c770E6dC6CfdEE33509273FA9a215bfAffF9B2;  // Spark 3-of-5 Safe, XLayer.MORPHO_SENTINEL_MULTISIG
     address internal constant SENTORA_FEE_RECIPIENT       = 0xbE6b7dCa8D5FCE23B07E0Da9b01d466b95b3EDF3;
     address internal constant VAULT_DEPLOYER              = 0x95293975f62eBa19CE873BcDE0f21de2Cc32f16a;  // Phoenix Labs deployer, same on X Layer
@@ -250,10 +248,10 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     IRateLimits internal eth_spUSDTPAU_rateLimits = IRateLimits(Ethereum.SPUSDT_PAU_RATE_LIMITS);
     IRateLimits internal eth_sllPau_rateLimits    = IRateLimits(Ethereum.SLL_PAU_RATE_LIMITS);
 
-    ForeignController internal arb_legacy_controller = ForeignController(Arbitrum.ALM_CONTROLLER);
-    IRateLimits       internal arb_legacy_rateLimits = IRateLimits(Arbitrum.ALM_RATE_LIMITS);
-    ICCTPController   internal arb_sllPau_controller = ICCTPController(Arbitrum.PAU_CONTROLLER);
-    IRateLimits       internal arb_sllPau_rateLimits = IRateLimits(Arbitrum.PAU_RATELIMITS);
+    ForeignController internal arb_legacy_controller    = ForeignController(Arbitrum.ALM_CONTROLLER);
+    IRateLimits       internal arb_legacy_rateLimits    = IRateLimits(Arbitrum.ALM_RATE_LIMITS);
+    ICCTPController   internal arb_sllPau_controller    = ICCTPController(Arbitrum.PAU_CONTROLLER);
+    IRateLimits       internal arb_sllPau_rateLimits    = IRateLimits(Arbitrum.PAU_RATELIMITS);
     IRateLimits       internal arb_spUSDTPAU_rateLimits = IRateLimits(Arbitrum.SPUSDT_PAU_RATE_LIMITS);
 
     ForeignController internal base_legacy_controller = ForeignController(Base.ALM_CONTROLLER);
@@ -261,8 +259,8 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     ICCTPController   internal base_sllPau_controller = ICCTPController(Base.PAU_CONTROLLER);
     IRateLimits       internal base_sllPau_rateLimits = IRateLimits(Base.PAU_RATE_LIMITS);
 
-    ForeignController internal xlayer_legacy_controller   = ForeignController(XLayer.ALM_CONTROLLER);
-    IRateLimits       internal xlayer_legacy_rateLimits   = IRateLimits(XLayer.ALM_RATE_LIMITS);
+    ForeignController internal xlayer_legacy_controller    = ForeignController(XLayer.SPUSDT_ALM_CONTROLLER);
+    IRateLimits       internal xlayer_legacy_rateLimits    = IRateLimits(XLayer.SPUSDT_ALM_RATE_LIMITS);
     ICCTPController   internal xlayer_spUSDCPAU_controller = ICCTPController(XLayer.SPUSDC_PAU_CONTROLLER);
     IRateLimits       internal xlayer_spUSDCPAU_rateLimits = IRateLimits(XLayer.SPUSDC_PAU_RATE_LIMITS);
 
@@ -1065,11 +1063,11 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(ISafeLike(SENTORA_SPARK_CURATOR).isOwner(SENTORA_SAFE),       true);
         assertEq(ISafeLike(SENTORA_SPARK_CURATOR).isOwner(SOTER_SAFE_SIGNER),  true);
 
-        assertEq(vault.isSentinel(SOTER_SENTINEL),   true);
-        assertEq(vault.isSentinel(SOTER_SENTINEL_2), true);
-        assertEq(vault.isSentinel(SENTORA_SAFE),     true);
-        assertEq(vault.isSentinel(SPARK_SENTINEL),   true);
-        assertEq(vault.isSentinel(VAULT_DEPLOYER),   false);
+        assertEq(vault.isSentinel(Ethereum.SOTER_MORPHO_SENTINEL_MULTISIG),   true);
+        assertEq(vault.isSentinel(Ethereum.SOTER_MORPHO_SENTINEL_MULTISIG_2), true);
+        assertEq(vault.isSentinel(SENTORA_SAFE),                              true);
+        assertEq(vault.isSentinel(SPARK_SENTINEL),                            true);
+        assertEq(vault.isSentinel(VAULT_DEPLOYER),                            false);
 
         assertEq(vault.isAllocator(SENTORA_SAFE),                  true);
         assertEq(vault.isAllocator(SENTORA_ALLOCATOR),             true);
@@ -1310,10 +1308,10 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(sentinelLogs.length, 4);
 
-        _assertRoleEvent(sentinelLogs[0], SOTER_SENTINEL,   true);
-        _assertRoleEvent(sentinelLogs[1], SOTER_SENTINEL_2, true);
-        _assertRoleEvent(sentinelLogs[2], SENTORA_SAFE,     true);
-        _assertRoleEvent(sentinelLogs[3], SPARK_SENTINEL,   true);
+        _assertRoleEvent(sentinelLogs[0], Ethereum.SOTER_MORPHO_SENTINEL_MULTISIG,   true);
+        _assertRoleEvent(sentinelLogs[1], Ethereum.SOTER_MORPHO_SENTINEL_MULTISIG_2, true);
+        _assertRoleEvent(sentinelLogs[2], SENTORA_SAFE,                              true);
+        _assertRoleEvent(sentinelLogs[3], SPARK_SENTINEL,                            true);
     }
 
     /**********************************************************************************************/
@@ -1528,12 +1526,12 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(depositKey,  0xb81408acfc6c12e3e71e520ce9b3e8f0426346f49c82defcc24c8410afc8d9f1);
         assertEq(withdrawKey, 0x7bf7f68a8ac2f54dfce5f927ccb37fb51fa0d5be0004ce2fbb33e9246f59ff32);
 
-        _assertRateLimit(XLayer.ALM_RATE_LIMITS, depositKey,  0, 0);
-        _assertRateLimit(XLayer.ALM_RATE_LIMITS, withdrawKey, 0, 0);
+        _assertRateLimit(XLayer.SPUSDT_ALM_RATE_LIMITS, depositKey,  0, 0);
+        _assertRateLimit(XLayer.SPUSDT_ALM_RATE_LIMITS, withdrawKey, 0, 0);
 
         assertEq(xlayer_legacy_controller.maxExchangeRates(SPARK_BLUE_CHIP_USDT0_VAULT), 0);
 
-        deal(XLayer.USDT0, XLayer.ALM_PROXY, 10_000_000e6 + 1);
+        deal(XLayer.USDT0, XLayer.SPUSDT_ALM_PROXY, 10_000_000e6 + 1);
 
         vm.expectRevert("RateLimits/zero-maxAmount");
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
@@ -1541,8 +1539,8 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         _executeAllPayloadsAndBridges();
 
-        _assertRateLimit(XLayer.ALM_RATE_LIMITS, depositKey, 10_000_000e6, uint256(100_000_000e6) / 1 days);
-        _assertUnlimitedRateLimit(XLayer.ALM_RATE_LIMITS, withdrawKey);
+        _assertRateLimit(XLayer.SPUSDT_ALM_RATE_LIMITS, depositKey, 10_000_000e6, uint256(100_000_000e6) / 1 days);
+        _assertUnlimitedRateLimit(XLayer.SPUSDT_ALM_RATE_LIMITS, withdrawKey);
 
         // setMaxExchangeRate(vault, 1e18, 3e6): three USDT0 per share.
         assertEq(xlayer_legacy_controller.maxExchangeRates(SPARK_BLUE_CHIP_USDT0_VAULT), 3e24);
@@ -1551,7 +1549,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(vaultAssetsBefore, 1e6);
 
-        assertEq(vault.balanceOf(XLayer.ALM_PROXY), 0);
+        assertEq(vault.balanceOf(XLayer.SPUSDT_ALM_PROXY), 0);
 
         // The deposit limit is enforced.
         vm.expectRevert("RateLimits/rate-limit-exceeded");
@@ -1561,11 +1559,11 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
         uint256 shares = xlayer_legacy_controller.depositERC4626(SPARK_BLUE_CHIP_USDT0_VAULT, 10_000_000e6, 0);
 
-        assertEq(vault.balanceOf(XLayer.ALM_PROXY), shares);
+        assertEq(vault.balanceOf(XLayer.SPUSDT_ALM_PROXY), shares);
 
         assertApproxEqAbs(vault.convertToAssets(shares), 10_000_000e6, 1);
 
-        assertEq(usdt0.balanceOf(XLayer.ALM_PROXY), 1);
+        assertEq(usdt0.balanceOf(XLayer.SPUSDT_ALM_PROXY), 1);
         assertEq(vault.totalAssets(),               vaultAssetsBefore + 10_000_000e6);
 
         assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(depositKey),  0);
@@ -1579,10 +1577,10 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
         xlayer_legacy_controller.withdrawERC4626(SPARK_BLUE_CHIP_USDT0_VAULT, 10_000_000e6, type(uint256).max);
 
-        assertEq(usdt0.balanceOf(XLayer.ALM_PROXY), 10_000_000e6 + 1);
+        assertEq(usdt0.balanceOf(XLayer.SPUSDT_ALM_PROXY), 10_000_000e6 + 1);
         assertEq(vault.totalAssets(),               vaultAssetsBefore);
 
-        assertEq(vault.balanceOf(XLayer.ALM_PROXY), 0);
+        assertEq(vault.balanceOf(XLayer.SPUSDT_ALM_PROXY), 0);
 
         assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(depositKey),  10_000_000e6);
         assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(withdrawKey), type(uint256).max);
@@ -1607,17 +1605,17 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(ISafeLike(XLayer.MORPHO_CURATOR_MULTISIG).isOwner(XLayer.MORPHO_SENTINEL_MULTISIG), true);
         assertEq(ISafeLike(XLayer.MORPHO_CURATOR_MULTISIG).isOwner(SOTER_SAFE_SIGNER),               true);
 
-        assertEq(vault.isSentinel(SOTER_SENTINEL),                  true);
-        assertEq(vault.isSentinel(XLayer.MORPHO_SENTINEL_MULTISIG), true);
-        assertEq(vault.isSentinel(VAULT_DEPLOYER),                  false);
+        assertEq(vault.isSentinel(XLayer.SOTER_MORPHO_SENTINEL_MULTISIG), true);
+        assertEq(vault.isSentinel(XLayer.MORPHO_SENTINEL_MULTISIG),       true);
+        assertEq(vault.isSentinel(VAULT_DEPLOYER),                        false);
 
-        assertEq(vault.isAllocator(XLayer.ALM_RELAYER_MULTISIG),     true);
-        assertEq(vault.isAllocator(XLayer.ALM_PROXY_FREEZABLE),      true);
-        assertEq(vault.isAllocator(XLayer.SPARK_ADMINISTERED_AGENT), true);
-        assertEq(vault.isAllocator(XLayer.ALM_PROXY),                false);
-        assertEq(vault.isAllocator(XLayer.SPARK_EXECUTOR),           false);
-        assertEq(vault.isAllocator(XLayer.MORPHO_CURATOR_MULTISIG),  false);
-        assertEq(vault.isAllocator(VAULT_DEPLOYER),                  false);
+        assertEq(vault.isAllocator(XLayer.ALM_RELAYER_MULTISIG),       true);
+        assertEq(vault.isAllocator(XLayer.SPUSDT_ALM_PROXY_FREEZABLE), true);
+        assertEq(vault.isAllocator(XLayer.SPARK_ADMINISTERED_AGENT),   true);
+        assertEq(vault.isAllocator(XLayer.SPUSDT_ALM_PROXY),           false);
+        assertEq(vault.isAllocator(XLayer.SPARK_EXECUTOR),             false);
+        assertEq(vault.isAllocator(XLayer.MORPHO_CURATOR_MULTISIG),    false);
+        assertEq(vault.isAllocator(VAULT_DEPLOYER),                    false);
 
         assertEq(vault.abdicated(IMorphoVaultV2Like.setAdapterRegistry.selector),      true);
         assertEq(vault.abdicated(IMorphoVaultV2Like.setReceiveSharesGate.selector),    true);
@@ -1659,9 +1657,9 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(caps.forceDeallocatePenalty(SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER), 0);
 
         assertEq(vault.performanceFee(),          0.1e18);
-        assertEq(vault.performanceFeeRecipient(), XLayer.ALM_PROXY);
+        assertEq(vault.performanceFeeRecipient(), XLayer.SPUSDT_ALM_PROXY);
         assertEq(vault.managementFee(),           0);
-        assertEq(vault.managementFeeRecipient(),  XLayer.ALM_PROXY);
+        assertEq(vault.managementFeeRecipient(),  XLayer.SPUSDT_ALM_PROXY);
 
         assertEq(vault.maxRate(), 2e18 / uint256(365 days));  // 200% APR cap
         assertEq(vault.maxRate(), 63_419_583_967);
@@ -1731,18 +1729,18 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(allocatorLogs.length, 5);
 
-        _assertRoleEvent(allocatorLogs[0], XLayer.ALM_RELAYER_MULTISIG,     true);
-        _assertRoleEvent(allocatorLogs[1], XLayer.ALM_PROXY_FREEZABLE,      true);
-        _assertRoleEvent(allocatorLogs[2], XLayer.SPARK_ADMINISTERED_AGENT, true);
-        _assertRoleEvent(allocatorLogs[3], VAULT_DEPLOYER,                  true);
-        _assertRoleEvent(allocatorLogs[4], VAULT_DEPLOYER,                  false);
+        _assertRoleEvent(allocatorLogs[0], XLayer.ALM_RELAYER_MULTISIG,       true);
+        _assertRoleEvent(allocatorLogs[1], XLayer.SPUSDT_ALM_PROXY_FREEZABLE, true);
+        _assertRoleEvent(allocatorLogs[2], XLayer.SPARK_ADMINISTERED_AGENT,   true);
+        _assertRoleEvent(allocatorLogs[3], VAULT_DEPLOYER,                    true);
+        _assertRoleEvent(allocatorLogs[4], VAULT_DEPLOYER,                    false);
 
         VmSafe.EthGetLogs[] memory sentinelLogs = _getUsdt0VaultDeploymentLogs(IMorphoVaultV2Like.SetIsSentinel.selector);
 
         assertEq(sentinelLogs.length, 2);
 
-        _assertRoleEvent(sentinelLogs[0], SOTER_SENTINEL,                  true);
-        _assertRoleEvent(sentinelLogs[1], XLayer.MORPHO_SENTINEL_MULTISIG, true);
+        _assertRoleEvent(sentinelLogs[0], XLayer.SOTER_MORPHO_SENTINEL_MULTISIG, true);
+        _assertRoleEvent(sentinelLogs[1], XLayer.MORPHO_SENTINEL_MULTISIG,       true);
 
         VmSafe.EthGetLogs[] memory transferLogs = _getUsdt0VaultDeploymentLogs(IMorphoVaultV2Like.Transfer.selector);
 
@@ -1765,7 +1763,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         _executeAllPayloadsAndBridges();
 
-        deal(XLayer.USDT0, XLayer.ALM_PROXY, 10_000_000e6);
+        deal(XLayer.USDT0, XLayer.SPUSDT_ALM_PROXY, 10_000_000e6);
 
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
         xlayer_legacy_controller.depositERC4626(SPARK_BLUE_CHIP_USDT0_VAULT, 10_000_000e6, 0);
@@ -1779,7 +1777,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         // The ALM Proxy holds the shares but is not an allocator.
         vm.expectRevert(abi.encodeWithSignature("Unauthorized()"));
-        vm.prank(XLayer.ALM_PROXY);
+        vm.prank(XLayer.SPUSDT_ALM_PROXY);
         vault.allocate(adapter, abi.encode(spUsdtMarket), 1e6);
 
         // 1. The relayer multisig allocates directly.
@@ -1788,7 +1786,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         // 2. The relayer multisig allocates through the ALM Proxy Freezable.
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
-        IALMProxyFreezableLike(XLayer.ALM_PROXY_FREEZABLE).doCall(
+        IALMProxyFreezableLike(XLayer.SPUSDT_ALM_PROXY_FREEZABLE).doCall(
             address(vault),
             abi.encodeCall(vault.allocate, (adapter, abi.encode(spUsdcMarket), 3_000_000e6))
         );
@@ -1821,7 +1819,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         vault.deallocate(adapter, abi.encode(spUsdtMarket), 4_000_000e6 - 1);
 
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
-        IALMProxyFreezableLike(XLayer.ALM_PROXY_FREEZABLE).doCall(
+        IALMProxyFreezableLike(XLayer.SPUSDT_ALM_PROXY_FREEZABLE).doCall(
             address(vault),
             abi.encodeCall(vault.deallocate, (adapter, abi.encode(spUsdcMarket), 3_000_000e6 - 1))
         );
@@ -1837,10 +1835,10 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         vm.prank(XLayer.ALM_RELAYER_MULTISIG);
         xlayer_legacy_controller.withdrawERC4626(SPARK_BLUE_CHIP_USDT0_VAULT, 10_000_000e6 - 3, type(uint256).max);
 
-        assertEq(usdt0.balanceOf(XLayer.ALM_PROXY), 10_000_000e6 - 3);
+        assertEq(usdt0.balanceOf(XLayer.SPUSDT_ALM_PROXY), 10_000_000e6 - 3);
         assertEq(usdt0.balanceOf(address(vault)),   1e6);
 
-        assertApproxEqAbs(vault.convertToAssets(vault.balanceOf(XLayer.ALM_PROXY)), 3, 3);
+        assertApproxEqAbs(vault.convertToAssets(vault.balanceOf(XLayer.SPUSDT_ALM_PROXY)), 3, 3);
     }
 
     function test_XLAYER_spUsdcPau_cctpEthereumRateLimit() external onChain(ChainIdUtils.XLayer()) {

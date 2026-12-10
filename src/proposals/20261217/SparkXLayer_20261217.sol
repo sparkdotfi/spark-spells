@@ -29,8 +29,8 @@ contract SparkXLayer_20261217 {
     address internal constant SPARK_BLUE_CHIP_USDT0_VAULT = 0x30382798803c8911828c6c08d62b03267ED5Cfce;
 
     function execute() external {
-        ForeignController legacyController = ForeignController(XLayer.ALM_CONTROLLER);
-        ILegacyRateLimits legacyRateLimits = ILegacyRateLimits(XLayer.ALM_RATE_LIMITS);
+        ForeignController legacyController = ForeignController(XLayer.SPUSDT_ALM_CONTROLLER);
+        ILegacyRateLimits legacyRateLimits = ILegacyRateLimits(XLayer.SPUSDT_ALM_RATE_LIMITS);
 
         // 3. Let X Layer spUSDT deposit into the Spark Blue Chip USDT0 Morpho vault.
         legacyRateLimits.setRateLimitData(

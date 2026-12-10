@@ -3167,7 +3167,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         // The sUSDS yield above the spUSDT VSR and the USDS swap dust stay in the Ethereum spUSDT PAU, the Arbitrum
         // spUSDT PAU and the X Layer SLL ALMProxy are back to their pre-flow balances.
 
-        assertEq(IERC20(XLayer.USDT0).balanceOf(XLayer.ALM_PROXY), v.xlayerProxyUsdt0);
+        assertEq(IERC20(XLayer.USDT0).balanceOf(XLayer.SPUSDT_ALM_PROXY), v.xlayerProxyUsdt0);
 
         _spUsdtE2ESelectFork(ChainIdUtils.ArbitrumOne());
 
@@ -3212,7 +3212,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         deal(XLayer.USDT0, v.user, v.depositAmount);
 
-        v.xlayerProxyUsdt0 = IERC20(XLayer.USDT0).balanceOf(XLayer.ALM_PROXY);
+        v.xlayerProxyUsdt0 = IERC20(XLayer.USDT0).balanceOf(XLayer.SPUSDT_ALM_PROXY);
 
         // Discard stale Ethereum -> X Layer packets so only this flow's messages are relayed.
         _drainLZPendingPackets(ChainIdUtils.XLayer());
@@ -3234,7 +3234,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         if (chainId == ChainIdUtils.XLayer()) {
             // SETTER stays with the ALMProxyFreezable on X Layer.
             vm.prank(ctx.relayer);
-            IALMProxyFreezableLike(XLayer.ALM_PROXY_FREEZABLE).doCall(ctx.vault, data);
+            IALMProxyFreezableLike(XLayer.SPUSDT_ALM_PROXY_FREEZABLE).doCall(ctx.vault, data);
         } else {
             _callAsAgent(ctx.relayer, ctx.plannerAgent, ctx.agent, ctx.vault, data, 0);
         }
@@ -4720,9 +4720,9 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         } else if (chainId == ChainIdUtils.XLayer()) {
             return SpUsdtContext({
                 legacy       : true,
-                controller   : XLayer.ALM_CONTROLLER,
-                proxy        : XLayer.ALM_PROXY,
-                rateLimits   : IRateLimits(XLayer.ALM_RATE_LIMITS),
+                controller   : XLayer.SPUSDT_ALM_CONTROLLER,
+                proxy        : XLayer.SPUSDT_ALM_PROXY,
+                rateLimits   : IRateLimits(XLayer.SPUSDT_ALM_RATE_LIMITS),
                 plannerAgent : address(0),
                 agent        : address(0),
                 relayer      : XLayer.ALM_RELAYER_MULTISIG,
