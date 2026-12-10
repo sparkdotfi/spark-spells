@@ -114,7 +114,7 @@ abstract contract SpellRunner is Test {
 
         setChain("xlayer", ChainData({
             name    : "XLayer",
-            rpcUrl  : vm.envOr("XLAYER_RPC_URL", string("https://rpc.xlayer.tech")),
+            rpcUrl  : "https://rpc.xlayer.tech",
             chainId : 196
         }));
 
