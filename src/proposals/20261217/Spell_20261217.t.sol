@@ -486,10 +486,20 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_usds.balanceOf(Ethereum.ALM_PROXY),  89.126754044273563899e18);
         assertEq(eth_usdc.balanceOf(Ethereum.ALM_PROXY),  0);
         assertEq(eth_susdc.balanceOf(Ethereum.ALM_PROXY), 0);
+        assertEq(eth_usdc.allowance(Ethereum.ALM_PROXY, Ethereum.SUSDC), 0);
+        uint256 sUsdsTotalSupply = eth_susds.totalSupply();
+        uint256 sUsdsTotalAssets = eth_susds.totalAssets();
+        uint256 spUsdcPauUsdcValue = eth_susdc.convertToAssets(eth_susdc.balanceOf(eth_spUSDCPAU_almProxy));
 
         _executeAllPayloadsAndBridges();
 
         _warpToForkBlock(ChainIdUtils.Ethereum());
+
+        // sUSDC holds the same amount of sUSDS that was previously in the legacy ALMProxy
+        assertApproxEqAbs(eth_susds.totalSupply(), sUsdsTotalSupply, 1);
+        assertApproxEqAbs(eth_susds.totalAssets(), sUsdsTotalAssets, 1);
+        uint256 spUsdcPauUsdcValueAfter = eth_susdc.convertToAssets(eth_susdc.balanceOf(eth_spUSDCPAU_almProxy));
+        assertApproxEqAbs(spUsdcPauUsdcValueAfter - spUsdcPauUsdcValue, assetsOutstanding, 1);
 
         // The Spark Liquidity Layer spent sUSDS worth the outstanding assets, swapped exactly that much USDS and holds
         // no USDC or sUSDC; the USDS dust is untouched.
@@ -497,6 +507,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_usds.balanceOf(Ethereum.ALM_PROXY),  89.126754044273563899e18);
         assertEq(eth_usdc.balanceOf(Ethereum.ALM_PROXY),  0);
         assertEq(eth_susdc.balanceOf(Ethereum.ALM_PROXY), 0);
+        assertEq(eth_usdc.allowance(Ethereum.ALM_PROXY, Ethereum.SUSDC), 0);
 
         // The spUSDC PAU received sUSDC worth the outstanding assets on top of the X Layer spUSDC backing it holds.
         assertEq(eth_susdc.balanceOf(eth_spUSDCPAU_almProxy), pauSusdcShares + expectedSusdcMint);
@@ -533,7 +544,8 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
             0
         );
 
-        assertApproxEqAbs(eth_susdc.balanceOf(eth_spUSDCPAU_almProxy), sharesBefore - eth_susdc.convertToShares(1_000_000e6), 1e12);
+        assertApproxEqAbs(eth_susdc.balanceOf(eth_spUSDCPAU_almProxy), sharesBefore - eth_susdc.convertToShares(1_000_000e6), 1);
+
         assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy), 1_000_000e6);
 
         // Deposit the USDC back into sUSDC.
@@ -548,7 +560,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy), 0);
 
-        assertApproxEqAbs(eth_susdc.balanceOf(eth_spUSDCPAU_almProxy), sharesBefore, 1e12);
+        assertApproxEqAbs(eth_susdc.balanceOf(eth_spUSDCPAU_almProxy), sharesBefore, 1);
     }
 
     function test_ETHEREUM_payloadExecution() external onChain(ChainIdUtils.Ethereum()) {
