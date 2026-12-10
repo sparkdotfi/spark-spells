@@ -305,6 +305,19 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         uint256                    tolerance;
     }
 
+    struct SpUsdcContext {
+        address     controller;
+        address     proxy;
+        IRateLimits rateLimits;
+        address     plannerAgent;  // address(0) where the relayer is a direct actor on `agent`
+        address     agent;
+        address     relayer;
+        address     vault;
+        address     asset;
+        address     yieldVault;    // ERC4626 the PAU deploys the backing into
+        uint32      cctpDomain;
+    }
+
     struct SpUsdcPauE2EVars {
         address user;
         uint256 depositAmount;
@@ -326,22 +339,18 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         uint256 bridgedBack;
     }
 
-    // A Spark Vault and the PAU (or the legacy ALM controller stack) that manages its liquidity on one chain.
-    struct SparkVaultPauContext {
-        uint256     chainId;
-        bool        legacy;        // ForeignController stack instead of a Diamond PAU
+    struct SpUsdtContext {
+        bool        legacy;
         address     controller;
         address     proxy;
         IRateLimits rateLimits;
-        address     plannerAgent;  // address(0) where the relayer is a direct actor on `agent`
+        address     plannerAgent;
         address     agent;
         address     relayer;
         address     vault;
         address     asset;
-        address     yieldVault;    // ERC4626 the PAU deploys the backing into, where the flow uses one
-        address     oft;           // spUSDT only
-        uint32      endpointId;    // spUSDT only
-        uint32      cctpDomain;    // spUSDC only
+        address     oft;
+        uint32      endpointId;
     }
 
     struct SpUsdtPauE2EVars {
@@ -505,10 +514,12 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     // switch can read a timestamp below a rate limit's `lastUpdated` set earlier in the same test (#91 on the domains).
     mapping(uint256 chainId => uint256 timestamp) internal _lastDomainTimestamp;
 
-    mapping(uint256 chainId => uint256 timestamp) internal _sparkVaultPauE2ETimestamp;
+    mapping(uint256 chainId => uint256 timestamp) internal _spUsdtPauE2ETimestamp;
 
-    // Rate limit keys the shared Spark Vault PAU E2E steps exercised, by RateLimits contract.
-    mapping(address rateLimits => bytes32[] keys) internal _sparkVaultPauE2EUsedKeys;
+    mapping(uint256 chainId => uint256 timestamp) internal _spUsdcPauE2ETimestamp;
+
+    // Rate limit keys the spUSDC PAU E2E flow exercised on each chain.
+    mapping(uint256 chainId => bytes32[] keys) internal _spUsdcPauE2EUsedKeys;
 
     /**********************************************************************************************/
     /*** Tests                                                                                  ***/
@@ -3130,246 +3141,6 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         }));
     }
 
-    // Spark Vault PAU E2E Steps, shared by the spUSDT and spUSDC flows
-
-    function _sparkVaultPauE2ESelectFork(uint256 chainId) internal {
-        chainData[chainId].domain.selectFork();
-
-        vm.warp(_sparkVaultPauE2ETimestamp[chainId]);
-    }
-
-    function _sparkVaultPauE2ESetVsr(SparkVaultPauContext memory ctx) internal {
-        _sparkVaultPauE2ESelectFork(ctx.chainId);
-
-        bytes memory data = abi.encodeCall(ISparkVaultV2Like.setVsr, (THREE_PCT_VSR));
-
-        if (ctx.legacy) {
-            // SETTER stays with the ALMProxyFreezable on the legacy X Layer stack.
-            vm.prank(ctx.relayer);
-            IALMProxyFreezableLike(XLayer.ALM_PROXY_FREEZABLE).doCall(ctx.vault, data);
-        } else {
-            _sparkVaultPauE2ECallAsAgent(ctx, ctx.vault, data, 0);
-        }
-
-        assertEq(ISparkVaultV2Like(ctx.vault).vsr(), THREE_PCT_VSR);
-    }
-
-    function _sparkVaultPauE2EDeposit(SparkVaultPauContext memory ctx, address user, uint256 amount) internal returns (uint256 shares) {
-        _sparkVaultPauE2ESelectFork(ctx.chainId);
-
-        ISparkVaultV2Like vault = ISparkVaultV2Like(ctx.vault);
-        IERC20            asset = IERC20(ctx.asset);
-
-        uint256 vaultBalance = asset.balanceOf(ctx.vault);
-        uint256 totalAssets  = vault.totalAssets();
-        uint256 totalSupply  = vault.totalSupply();
-
-        assertEq(asset.balanceOf(user), amount);
-        assertEq(vault.balanceOf(user), 0);
-
-        vm.startPrank(user);
-        asset.forceApprove(ctx.vault, amount);
-        shares = vault.deposit(amount, user);
-        vm.stopPrank();
-
-        assertEq(asset.balanceOf(user),      0);
-        assertEq(asset.balanceOf(ctx.vault), vaultBalance + amount);
-
-        assertApproxEqAbs(vault.totalAssets(), totalAssets + amount, 1);  // Rounding
-        assertEq(vault.totalSupply(), totalSupply + shares);
-
-        assertEq(vault.balanceOf(user), shares);
-
-        assertApproxEqAbs(vault.convertToAssets(shares), amount, 1);  // Rounding
-    }
-
-    function _sparkVaultPauE2ETake(SparkVaultPauContext memory ctx, uint256 amount) internal {
-        _sparkVaultPauE2ESelectFork(ctx.chainId);
-
-        bytes32 takeKey = _getSparkVaultPauTakeRateLimitKey(ctx);
-
-        uint256 takeLimit    = ctx.rateLimits.getCurrentRateLimit(takeKey);
-        uint256 vaultBalance = IERC20(ctx.asset).balanceOf(ctx.vault);
-        uint256 proxyBalance = IERC20(ctx.asset).balanceOf(ctx.proxy);
-        uint256 totalAssets  = ISparkVaultV2Like(ctx.vault).totalAssets();
-        uint256 totalSupply  = ISparkVaultV2Like(ctx.vault).totalSupply();
-
-        if (ctx.legacy) {
-            vm.prank(ctx.relayer);
-            ForeignController(ctx.controller).takeFromSparkVault(ctx.vault, amount);
-        } else {
-            _sparkVaultPauE2ECallAsAgent(
-                ctx,
-                ctx.controller,
-                abi.encodeCall(ISparkVaultController.sparkVault_take, (ctx.vault, amount)),
-                0
-            );
-        }
-
-        assertEq(ctx.rateLimits.getCurrentRateLimit(takeKey), _decreasedRateLimit(takeLimit, amount));
-
-        assertEq(IERC20(ctx.asset).balanceOf(ctx.vault), vaultBalance - amount);
-        assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy), proxyBalance + amount);
-
-        // Taking moves idle liquidity out, it does not change the vault's accounting.
-        assertEq(ISparkVaultV2Like(ctx.vault).totalAssets(), totalAssets);
-        assertEq(ISparkVaultV2Like(ctx.vault).totalSupply(), totalSupply);
-
-        _sparkVaultPauE2ERecordUsedKey(ctx, takeKey);
-    }
-
-    // Deposits `amount` of `asset` from the PAU into `ctx.yieldVault` using ERC4626Facet.
-    function _sparkVaultPauE2EDepositERC4626(SparkVaultPauContext memory ctx, address asset, uint256 amount) internal returns (uint256 shares) {
-        _sparkVaultPauE2ESelectFork(ctx.chainId);
-
-        bytes32 depositKey = IERC4626Controller(ctx.controller).erc4626_getDepositRateLimitKey(ctx.yieldVault, asset);
-
-        uint256 depositLimit = ctx.rateLimits.getCurrentRateLimit(depositKey);
-        uint256 assetBalance = IERC20(asset).balanceOf(ctx.proxy);
-        uint256 shareBalance = IERC4626(ctx.yieldVault).balanceOf(ctx.proxy);  // The PAU can already hold backing.
-
-        shares = IERC4626(ctx.yieldVault).previewDeposit(amount);
-
-        _sparkVaultPauE2ECallAsAgent(
-            ctx,
-            ctx.controller,
-            abi.encodeCall(IERC4626Controller.erc4626_deposit, (ctx.yieldVault, amount, shares)),
-            0
-        );
-
-        assertEq(ctx.rateLimits.getCurrentRateLimit(depositKey), _decreasedRateLimit(depositLimit, amount));
-
-        assertEq(IERC20(asset).balanceOf(ctx.proxy),            assetBalance - amount);
-        assertEq(IERC4626(ctx.yieldVault).balanceOf(ctx.proxy), shareBalance + shares);
-
-        assertApproxEqAbs(IERC4626(ctx.yieldVault).convertToAssets(shares), amount, 2);  // Rounding
-
-        _sparkVaultPauE2ERecordUsedKey(ctx, depositKey);
-    }
-
-    // Redeems `shares` of `ctx.yieldVault` for `asset` to the PAU using ERC4626Facet.
-    function _sparkVaultPauE2ERedeemERC4626(SparkVaultPauContext memory ctx, address asset, uint256 shares) internal returns (uint256 redeemed) {
-        _sparkVaultPauE2ESelectFork(ctx.chainId);
-
-        bytes32 depositKey  = IERC4626Controller(ctx.controller).erc4626_getDepositRateLimitKey(ctx.yieldVault, asset);
-        bytes32 withdrawKey = IERC4626Controller(ctx.controller).erc4626_getWithdrawRateLimitKey(ctx.yieldVault);
-
-        uint256 depositLimit  = ctx.rateLimits.getCurrentRateLimit(depositKey);
-        uint256 withdrawLimit = ctx.rateLimits.getCurrentRateLimit(withdrawKey);
-        uint256 assetBalance  = IERC20(asset).balanceOf(ctx.proxy);
-        uint256 shareBalance  = IERC4626(ctx.yieldVault).balanceOf(ctx.proxy);
-
-        redeemed = IERC4626(ctx.yieldVault).previewRedeem(shares);
-
-        _sparkVaultPauE2ECallAsAgent(
-            ctx,
-            ctx.controller,
-            abi.encodeCall(IERC4626Controller.erc4626_redeem, (ctx.yieldVault, shares, redeemed)),
-            0
-        );
-
-        assertEq(ctx.rateLimits.getCurrentRateLimit(withdrawKey), _decreasedRateLimit(withdrawLimit, redeemed));
-        assertEq(ctx.rateLimits.getCurrentRateLimit(depositKey),  _increasedRateLimit(ctx.rateLimits, depositKey, depositLimit, redeemed));
-
-        assertEq(IERC20(asset).balanceOf(ctx.proxy),            assetBalance + redeemed);
-        assertEq(IERC4626(ctx.yieldVault).balanceOf(ctx.proxy), shareBalance - shares);
-
-        _sparkVaultPauE2ERecordUsedKey(ctx, depositKey);
-        _sparkVaultPauE2ERecordUsedKey(ctx, withdrawKey);
-    }
-
-    function _sparkVaultPauE2ESkipOneDay(SparkVaultPauContext memory ctx, uint256 shares, uint256 depositAmount) internal returns (uint256 owed) {
-        _sparkVaultPauE2ESelectFork(ctx.chainId);
-
-        skip(1 days);
-
-        _sparkVaultPauE2ETimestamp[ctx.chainId] = block.timestamp;
-
-        owed = ISparkVaultV2Like(ctx.vault).convertToAssets(shares);
-
-        assertGt(owed, depositAmount);  // Interest owed to the user
-    }
-
-    function _sparkVaultPauE2ETransferToVault(SparkVaultPauContext memory ctx, uint256 amount) internal {
-        _sparkVaultPauE2ESelectFork(ctx.chainId);
-
-        bytes32 transferKey = _getSparkVaultPauTransferRateLimitKey(ctx);
-
-        uint256 transferLimit = ctx.rateLimits.getCurrentRateLimit(transferKey);
-        uint256 proxyBalance  = IERC20(ctx.asset).balanceOf(ctx.proxy);
-        uint256 vaultBalance  = IERC20(ctx.asset).balanceOf(ctx.vault);
-
-        if (ctx.legacy) {
-            vm.prank(ctx.relayer);
-            ForeignController(ctx.controller).transferAsset(ctx.asset, ctx.vault, amount);
-        } else {
-            _sparkVaultPauE2ECallAsAgent(
-                ctx,
-                ctx.controller,
-                abi.encodeCall(ITransferAssetController.transferAsset_transfer, (ctx.asset, ctx.vault, amount)),
-                0
-            );
-        }
-
-        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey), _decreasedRateLimit(transferLimit, amount));
-
-        assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy), proxyBalance - amount);
-        assertEq(IERC20(ctx.asset).balanceOf(ctx.vault), vaultBalance + amount);
-
-        _sparkVaultPauE2ERecordUsedKey(ctx, transferKey);
-    }
-
-    function _sparkVaultPauE2ERedeem(SparkVaultPauContext memory ctx, address user, uint256 shares, uint256 owed) internal {
-        _sparkVaultPauE2ESelectFork(ctx.chainId);
-
-        ISparkVaultV2Like vault = ISparkVaultV2Like(ctx.vault);
-        IERC20            asset = IERC20(ctx.asset);
-
-        uint256 vaultBalance = asset.balanceOf(ctx.vault);
-        uint256 totalAssets  = vault.totalAssets();
-        uint256 totalSupply  = vault.totalSupply();
-
-        assertEq(asset.balanceOf(user), 0);
-        assertEq(vault.balanceOf(user), shares);
-
-        assertEq(vault.convertToAssets(shares), owed);
-
-        vm.prank(user);
-        vault.redeem(shares, user, user);
-
-        assertEq(asset.balanceOf(user),      owed);
-        assertEq(asset.balanceOf(ctx.vault), vaultBalance - owed);
-
-        assertApproxEqAbs(vault.totalAssets(), totalAssets - owed, 1);  // Rounding
-        assertEq(vault.totalSupply(), totalSupply - shares);
-
-        assertEq(vault.balanceOf(user), 0);
-    }
-
-    // Calls `target` as the PAU's allocator: relayer -> planner agent -> agent, or relayer -> agent where the relayer
-    // is a direct actor on the agent.
-    function _sparkVaultPauE2ECallAsAgent(SparkVaultPauContext memory ctx, address target, bytes memory data, uint256 value) internal {
-        if (ctx.plannerAgent != address(0)) {
-            _callAsAgent(ctx.relayer, ctx.plannerAgent, ctx.agent, target, data, value);
-            return;
-        }
-
-        vm.deal(ctx.relayer, value);
-
-        vm.prank(ctx.relayer);
-        IAdministeredAgentLike(ctx.agent).call{ value: value }(target, data);
-    }
-
-    function _sparkVaultPauE2ERecordUsedKey(SparkVaultPauContext memory ctx, bytes32 key) internal {
-        bytes32[] storage usedKeys = _sparkVaultPauE2EUsedKeys[address(ctx.rateLimits)];
-
-        for (uint256 i = 0; i < usedKeys.length; ++i) {
-            if (usedKeys[i] == key) return;
-        }
-
-        usedKeys.push(key);
-    }
-
     // spUSDT PAU E2E Steps
 
     function _runSpUsdtPauE2E() internal {
@@ -3385,34 +3156,34 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         //         SLL relayer (ALM Relayer Multisig) sets the X Layer spUSDT VSR to 3% using the ALMProxyFreezable,
         //         below the sUSDS rate so the strategy covers what the users are owed.
 
-        _sparkVaultPauE2ESetVsr(_getSpUsdtContext(ChainIdUtils.Ethereum()));
-        _sparkVaultPauE2ESetVsr(_getSpUsdtContext(ChainIdUtils.ArbitrumOne()));
-        _sparkVaultPauE2ESetVsr(_getSpUsdtContext(ChainIdUtils.XLayer()));
+        _spUsdtE2ESetVsr(ChainIdUtils.Ethereum());
+        _spUsdtE2ESetVsr(ChainIdUtils.ArbitrumOne());
+        _spUsdtE2ESetVsr(ChainIdUtils.XLayer());
 
         // Steps 2 to 4: The user deposits 1_000_000e6 USDT to the Ethereum spUSDT vault and 1_000_000e6 USDT0 to the
         //               Arbitrum and X Layer spUSDT vaults.
 
-        v.ethShares    = _sparkVaultPauE2EDeposit(_getSpUsdtContext(ChainIdUtils.Ethereum()),    v.user, v.depositAmount);
-        v.arbShares    = _sparkVaultPauE2EDeposit(_getSpUsdtContext(ChainIdUtils.ArbitrumOne()), v.user, v.depositAmount);
-        v.xlayerShares = _sparkVaultPauE2EDeposit(_getSpUsdtContext(ChainIdUtils.XLayer()),      v.user, v.depositAmount);
+        v.ethShares    = _spUsdtE2EDeposit(ChainIdUtils.Ethereum(),    v);
+        v.arbShares    = _spUsdtE2EDeposit(ChainIdUtils.ArbitrumOne(), v);
+        v.xlayerShares = _spUsdtE2EDeposit(ChainIdUtils.XLayer(),      v);
 
         // Steps 5: The Ethereum Spark Vaults agents (planner agent) take 1_000_000e6 out of the
         //          spUSDT vaults using SparkVaultFacet.
 
-        _sparkVaultPauE2ETake(_getSpUsdtContext(ChainIdUtils.Ethereum()),    v.depositAmount);
+        _spUsdtE2ETake(ChainIdUtils.Ethereum(),    v);
 
         // Steps 6 to 8: The Arbitrum Spark Vaults agent (planner agent) take 1_000_000e6 out of the spUSDT vault
         //               and bridges 1_000_000e6 USDT0 to the Ethereum spUSDT PAU using LayerZeroFacet and the
         //               message is relayed to Ethereum.
 
-        _sparkVaultPauE2ETake(_getSpUsdtContext(ChainIdUtils.ArbitrumOne()), v.depositAmount);
+        _spUsdtE2ETake(ChainIdUtils.ArbitrumOne(), v);
         _spUsdtE2EBridgeToEthereum(ChainIdUtils.ArbitrumOne(), v);
 
         // Steps 9 to 11: The X Layer SLL relayer (ALM Relayer Multisig) takes 1_000_000e6 USDT0 out of the X Layer
         //                spUSDT vault and bridges it to the Ethereum spUSDT PAU using the ForeignController, and the
         //                message is relayed to Ethereum.
 
-        _sparkVaultPauE2ETake(_getSpUsdtContext(ChainIdUtils.XLayer()), v.depositAmount);
+        _spUsdtE2ETake(ChainIdUtils.XLayer(), v);
         _spUsdtE2EBridgeToEthereum(ChainIdUtils.XLayer(), v);
 
         // Step 12: The SLL agent (planner agent) initiates a swap on the SLL PAU of 3_000_000e18 USDS for 3_000_000e6
@@ -3423,24 +3194,22 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         // Step 13: The Ethereum Spark Vaults agent (planner agent) deposits 3_000_000e18 USDS to sUSDS using
         //          ERC4626Facet.
 
-        v.susdsShares = _sparkVaultPauE2EDepositERC4626(_getSpUsdtContext(ChainIdUtils.Ethereum()), Ethereum.USDS, v.swapAmount * 1e12);
+        _spUsdtE2EDepositSusds(v);
 
         // Step 14: Skip 1 day on Ethereum, Arbitrum and X Layer to let sUSDS and all spUSDT vaults accrue yield.
 
-        v.ethOwed    = _sparkVaultPauE2ESkipOneDay(_getSpUsdtContext(ChainIdUtils.Ethereum()),    v.ethShares,    v.depositAmount);
-        v.arbOwed    = _sparkVaultPauE2ESkipOneDay(_getSpUsdtContext(ChainIdUtils.ArbitrumOne()), v.arbShares,    v.depositAmount);
-        v.xlayerOwed = _sparkVaultPauE2ESkipOneDay(_getSpUsdtContext(ChainIdUtils.XLayer()),      v.xlayerShares, v.depositAmount);
+        v.ethOwed    = _spUsdtE2ESkipOneDay(ChainIdUtils.Ethereum(),    v.ethShares,    v.depositAmount);
+        v.arbOwed    = _spUsdtE2ESkipOneDay(ChainIdUtils.ArbitrumOne(), v.arbShares,    v.depositAmount);
+        v.xlayerOwed = _spUsdtE2ESkipOneDay(ChainIdUtils.XLayer(),      v.xlayerShares, v.depositAmount);
 
-        _sparkVaultPauE2ESelectFork(ChainIdUtils.Ethereum());
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
 
         _spUsdtE2EAssertSwapRateLimitsRecharged();
 
         // Step 15: The Ethereum Spark Vaults agent (planner agent) redeems the sUSDS for 3_000_000e18 USDS + interest
         //          using ERC4626Facet.
 
-        v.usdsRedeemed = _sparkVaultPauE2ERedeemERC4626(_getSpUsdtContext(ChainIdUtils.Ethereum()), Ethereum.USDS, v.susdsShares);
-
-        assertGt(v.usdsRedeemed, v.swapAmount * 1e12);  // Interest accrued
+        _spUsdtE2ERedeemSusds(v);
 
         // Step 16: The SLL agent (planner agent) initiates a swap on the SLL PAU of USDT + interest for the USDS +
         //          interest, completed by the spUSDT PAU using SwapAssetFacet. The SLL sends USDT, so the spUSDT PAU
@@ -3456,7 +3225,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         // Step 17: The Ethereum Spark Vaults agent (planner agent) transfers 1_000_000e6 USDT + interest to the
         //          Ethereum spUSDT vault using TransferAssetFacet.
 
-        _sparkVaultPauE2ETransferToVault(_getSpUsdtContext(ChainIdUtils.Ethereum()), v.ethOwed);
+        _spUsdtE2ETransferToVault(ChainIdUtils.Ethereum(), v.ethOwed);
 
         // Steps 18 and 19: The Ethereum Spark Vaults agent (planner agent) bridges 1_000_000e6 USDT + interest to the
         //                  Arbitrum spUSDT PAU using LayerZeroFacet and the message is relayed to Arbitrum.
@@ -3466,7 +3235,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         // Step 20: The Arbitrum Spark Vaults agent (planner agent) transfers 1_000_000e6 USDT0 + interest to the
         //          Arbitrum spUSDT vault using TransferAssetFacet.
 
-        _sparkVaultPauE2ETransferToVault(_getSpUsdtContext(ChainIdUtils.ArbitrumOne()), v.arbOwed);
+        _spUsdtE2ETransferToVault(ChainIdUtils.ArbitrumOne(), v.arbOwed);
 
         // Steps 21 and 22: The Ethereum Spark Vaults agent (planner agent) bridges 1_000_000e6 USDT + interest to the
         //                  X Layer SLL ALMProxy using LayerZeroFacet and the message is relayed to X Layer.
@@ -3476,36 +3245,36 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         // Step 23: The X Layer SLL relayer (ALM Relayer Multisig) transfers 1_000_000e6 USDT0 + interest to the X Layer
         //          spUSDT vault using the ForeignController.
 
-        _sparkVaultPauE2ETransferToVault(_getSpUsdtContext(ChainIdUtils.XLayer()), v.xlayerOwed);
+        _spUsdtE2ETransferToVault(ChainIdUtils.XLayer(), v.xlayerOwed);
 
         // Steps 24 to 26: The user redeems their spUSDT deposits and receives 1_000_000e6 USDT + interest on Ethereum
         //                 and 1_000_000e6 USDT0 + interest on Arbitrum and X Layer.
 
-        _sparkVaultPauE2ERedeem(_getSpUsdtContext(ChainIdUtils.Ethereum()),    v.user, v.ethShares,    v.ethOwed);
-        _sparkVaultPauE2ERedeem(_getSpUsdtContext(ChainIdUtils.ArbitrumOne()), v.user, v.arbShares,    v.arbOwed);
-        _sparkVaultPauE2ERedeem(_getSpUsdtContext(ChainIdUtils.XLayer()),      v.user, v.xlayerShares, v.xlayerOwed);
+        _spUsdtE2ERedeem(ChainIdUtils.Ethereum(),    v.ethShares,    v.ethOwed,    v);
+        _spUsdtE2ERedeem(ChainIdUtils.ArbitrumOne(), v.arbShares,    v.arbOwed,    v);
+        _spUsdtE2ERedeem(ChainIdUtils.XLayer(),      v.xlayerShares, v.xlayerOwed, v);
 
         // The sUSDS yield above the spUSDT VSR and the USDS swap dust stay in the Ethereum spUSDT PAU, the Arbitrum
         // spUSDT PAU and the X Layer SLL ALMProxy are back to their pre-flow balances.
 
         assertEq(IERC20(XLayer.USDT0).balanceOf(XLayer.ALM_PROXY), v.xlayerProxyUsdt0);
 
-        _sparkVaultPauE2ESelectFork(ChainIdUtils.ArbitrumOne());
+        _spUsdtE2ESelectFork(ChainIdUtils.ArbitrumOne());
 
         assertEq(IERC20(Arbitrum.USDT0).balanceOf(Arbitrum.SPUSDT_PAU_ALM_PROXY), v.arbPauUsdt0);
 
-        _sparkVaultPauE2ESelectFork(ChainIdUtils.Ethereum());
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
 
         assertEq(IERC20(Ethereum.USDT).balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY), v.ethPauUsdt + v.usdtSwapped - v.ethOwed - v.arbOwed - v.xlayerOwed);
         assertEq(IERC20(Ethereum.USDS).balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY), v.ethPauUsds + v.usdsRedeemed - v.usdtSwapped * 1e12);
     }
 
     function _spUsdtE2ESetUp(SpUsdtPauE2EVars memory v) internal {
-        // Each chain's clock is taken here and re-applied on every fork switch, see `_sparkVaultPauE2ESelectFork`.
+        // Each chain's clock is taken here and re-applied on every fork switch, see `_spUsdtE2ESelectFork`.
 
         chainData[ChainIdUtils.Ethereum()].domain.selectFork();
 
-        _sparkVaultPauE2ETimestamp[ChainIdUtils.Ethereum()] = block.timestamp;
+        _spUsdtPauE2ETimestamp[ChainIdUtils.Ethereum()] = block.timestamp;
 
         // The SLL ALMProxy needs idle USDS and USDT to complete the swaps.
         deal(Ethereum.USDS, Ethereum.ALM_PROXY, v.swapAmount * 1e12);
@@ -3518,7 +3287,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         chainData[ChainIdUtils.ArbitrumOne()].domain.selectFork();
 
-        _sparkVaultPauE2ETimestamp[ChainIdUtils.ArbitrumOne()] = block.timestamp;
+        _spUsdtPauE2ETimestamp[ChainIdUtils.ArbitrumOne()] = block.timestamp;
 
         deal(Arbitrum.USDT0, v.user, v.depositAmount);
 
@@ -3529,7 +3298,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         chainData[ChainIdUtils.XLayer()].domain.selectFork();
 
-        _sparkVaultPauE2ETimestamp[ChainIdUtils.XLayer()] = block.timestamp;
+        _spUsdtPauE2ETimestamp[ChainIdUtils.XLayer()] = block.timestamp;
 
         deal(XLayer.USDT0, v.user, v.depositAmount);
 
@@ -3539,10 +3308,102 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         _drainLZPendingPackets(ChainIdUtils.XLayer());
     }
 
-    function _spUsdtE2EBridgeToEthereum(uint256 chainId, SpUsdtPauE2EVars memory v) internal {
-        _sparkVaultPauE2ESelectFork(chainId);
+    function _spUsdtE2ESelectFork(uint256 chainId) internal {
+        chainData[chainId].domain.selectFork();
 
-        SparkVaultPauContext memory ctx = _getSpUsdtContext(chainId);
+        vm.warp(_spUsdtPauE2ETimestamp[chainId]);
+    }
+
+    function _spUsdtE2ESetVsr(uint256 chainId) internal {
+        _spUsdtE2ESelectFork(chainId);
+
+        SpUsdtContext memory ctx = _getSpUsdtContext(chainId);
+
+        bytes memory data = abi.encodeCall(ISparkVaultV2Like.setVsr, (THREE_PCT_VSR));
+
+        if (chainId == ChainIdUtils.XLayer()) {
+            // SETTER stays with the ALMProxyFreezable on X Layer.
+            vm.prank(ctx.relayer);
+            IALMProxyFreezableLike(XLayer.ALM_PROXY_FREEZABLE).doCall(ctx.vault, data);
+        } else {
+            _callAsAgent(ctx.relayer, ctx.plannerAgent, ctx.agent, ctx.vault, data, 0);
+        }
+
+        assertEq(ISparkVaultV2Like(ctx.vault).vsr(), THREE_PCT_VSR);
+    }
+
+    function _spUsdtE2EDeposit(uint256 chainId, SpUsdtPauE2EVars memory v) internal returns (uint256 shares) {
+        _spUsdtE2ESelectFork(chainId);
+
+        SpUsdtContext memory ctx = _getSpUsdtContext(chainId);
+
+        ISparkVaultV2Like vault = ISparkVaultV2Like(ctx.vault);
+        IERC20            asset = IERC20(ctx.asset);
+
+        uint256 vaultBalance = asset.balanceOf(ctx.vault);
+        uint256 totalAssets  = vault.totalAssets();
+        uint256 totalSupply  = vault.totalSupply();
+
+        assertEq(asset.balanceOf(v.user), v.depositAmount);
+        assertEq(vault.balanceOf(v.user), 0);
+
+        vm.startPrank(v.user);
+        asset.forceApprove(ctx.vault, v.depositAmount);
+        shares = vault.deposit(v.depositAmount, v.user);
+        vm.stopPrank();
+
+        assertEq(asset.balanceOf(v.user),    0);
+        assertEq(asset.balanceOf(ctx.vault), vaultBalance + v.depositAmount);
+
+        assertApproxEqAbs(vault.totalAssets(), totalAssets + v.depositAmount, 1);  // Rounding
+        assertEq(vault.totalSupply(), totalSupply + shares);
+
+        assertEq(vault.balanceOf(v.user), shares);
+
+        assertApproxEqAbs(vault.convertToAssets(shares), v.depositAmount, 1);  // Rounding
+    }
+
+    function _spUsdtE2ETake(uint256 chainId, SpUsdtPauE2EVars memory v) internal {
+        _spUsdtE2ESelectFork(chainId);
+
+        SpUsdtContext memory ctx = _getSpUsdtContext(chainId);
+
+        bytes32 takeKey = _getSpUsdtTakeRateLimitKey(ctx);
+
+        uint256 takeLimit    = ctx.rateLimits.getCurrentRateLimit(takeKey);
+        uint256 vaultBalance = IERC20(ctx.asset).balanceOf(ctx.vault);
+        uint256 proxyBalance = IERC20(ctx.asset).balanceOf(ctx.proxy);
+        uint256 totalAssets  = ISparkVaultV2Like(ctx.vault).totalAssets();
+        uint256 totalSupply  = ISparkVaultV2Like(ctx.vault).totalSupply();
+
+        if (ctx.legacy) {
+            vm.prank(ctx.relayer);
+            ForeignController(ctx.controller).takeFromSparkVault(ctx.vault, v.depositAmount);
+        } else {
+            _callAsAgent(
+                ctx.relayer,
+                ctx.plannerAgent,
+                ctx.agent,
+                ctx.controller,
+                abi.encodeCall(ISparkVaultController.sparkVault_take, (ctx.vault, v.depositAmount)),
+                0
+            );
+        }
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(takeKey), _decreasedRateLimit(takeLimit, v.depositAmount));
+
+        assertEq(IERC20(ctx.asset).balanceOf(ctx.vault), vaultBalance - v.depositAmount);
+        assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy), proxyBalance + v.depositAmount);
+
+        // Taking moves idle liquidity out, it does not change the vault's accounting.
+        assertEq(ISparkVaultV2Like(ctx.vault).totalAssets(), totalAssets);
+        assertEq(ISparkVaultV2Like(ctx.vault).totalSupply(), totalSupply);
+    }
+
+    function _spUsdtE2EBridgeToEthereum(uint256 chainId, SpUsdtPauE2EVars memory v) internal {
+        _spUsdtE2ESelectFork(chainId);
+
+        SpUsdtContext memory ctx = _getSpUsdtContext(chainId);
 
         // Discard the packets to Ethereum sent before this step so only this flow's message is relayed.
         _drainLZPendingPacketsToSource(chainId);
@@ -3566,8 +3427,8 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         _spUsdtE2ERelayToEthereum(ctx, chainId, sentNonce, v.depositAmount);
     }
 
-    function _spUsdtE2ERelayToEthereum(SparkVaultPauContext memory ctx, uint256 chainId, uint64 sentNonce, uint256 amount) internal {
-        _sparkVaultPauE2ESelectFork(ChainIdUtils.Ethereum());
+    function _spUsdtE2ERelayToEthereum(SpUsdtContext memory ctx, uint256 chainId, uint64 sentNonce, uint256 amount) internal {
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
 
         IERC20 usdt = IERC20(Ethereum.USDT);
 
@@ -3581,7 +3442,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         LZBridgeTesting.relayMessagesToSource(_getLZBridge(chainId), true, ctx.oft, Ethereum.USDT_OFT);
 
-        _sparkVaultPauE2ESelectFork(ChainIdUtils.Ethereum());
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
 
         // USDT is released from the OFT adapter on Ethereum.
         assertEq(usdt.balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY), proxyBalance   + amount);
@@ -3589,10 +3450,10 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     }
 
     function _spUsdtE2EBridgeFromEthereum(uint256 chainId, uint256 amount) internal {
-        _sparkVaultPauE2ESelectFork(ChainIdUtils.Ethereum());
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
 
-        SparkVaultPauContext memory ctx         = _getSpUsdtContext(ChainIdUtils.Ethereum());
-        SparkVaultPauContext memory destination = _getSpUsdtContext(chainId);
+        SpUsdtContext memory ctx         = _getSpUsdtContext(ChainIdUtils.Ethereum());
+        SpUsdtContext memory destination = _getSpUsdtContext(chainId);
 
         bytes32 transferKey = _getSpUsdtLayerZeroTransferRateLimitKey(ctx, destination.oft, destination.endpointId);
 
@@ -3613,8 +3474,8 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         _spUsdtE2ERelayFromEthereum(destination, chainId, sentNonce, amount);
     }
 
-    function _spUsdtE2ERelayFromEthereum(SparkVaultPauContext memory ctx, uint256 chainId, uint64 sentNonce, uint256 amount) internal {
-        _sparkVaultPauE2ESelectFork(chainId);
+    function _spUsdtE2ERelayFromEthereum(SpUsdtContext memory ctx, uint256 chainId, uint64 sentNonce, uint256 amount) internal {
+        _spUsdtE2ESelectFork(chainId);
 
         IERC20 usdt0 = IERC20(ctx.asset);
 
@@ -3628,14 +3489,14 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         LZBridgeTesting.relayMessagesToDestination(_getLZBridge(chainId), true, Ethereum.USDT_OFT, ctx.oft);
 
-        _sparkVaultPauE2ESelectFork(chainId);
+        _spUsdtE2ESelectFork(chainId);
 
         // USDT0 is minted on the destination chain.
         assertEq(usdt0.balanceOf(ctx.proxy), proxyBalance + amount);
         assertEq(usdt0.totalSupply(),        totalSupply  + amount);
     }
 
-    function _spUsdtE2ELayerZeroTransfer(SparkVaultPauContext memory ctx, uint32 destinationEndpointId, uint256 amount) internal {
+    function _spUsdtE2ELayerZeroTransfer(SpUsdtContext memory ctx, uint32 destinationEndpointId, uint256 amount) internal {
         if (ctx.legacy) {
             uint256 nativeFee = _quoteLegacyLayerZeroTransfer(ctx.controller, ctx.oft, amount, destinationEndpointId);
 
@@ -3661,7 +3522,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     }
 
     function _spUsdtE2ESwap(address assetOut, address assetIn, uint256 amountOut, uint256 amountIn) internal {
-        _sparkVaultPauE2ESelectFork(ChainIdUtils.Ethereum());
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
 
         SpUsdtSwapRateLimits memory limits = _getSpUsdtSwapRateLimits(assetOut, assetIn);
 
@@ -3707,6 +3568,143 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         assertEq(limits.completeLimit, IRateLimits(Ethereum.SPUSDT_PAU_RATE_LIMITS).getRateLimitData(limits.completeKey).maxAmount);
     }
 
+    function _spUsdtE2EDepositSusds(SpUsdtPauE2EVars memory v) internal {
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        SpUsdtContext memory ctx = _getSpUsdtContext(ChainIdUtils.Ethereum());
+
+        uint256 usdsAmount = v.swapAmount * 1e12;
+
+        bytes32 depositKey = IERC4626Controller(ctx.controller).erc4626_getDepositRateLimitKey(Ethereum.SUSDS, Ethereum.USDS);
+
+        uint256 depositLimit = ctx.rateLimits.getCurrentRateLimit(depositKey);
+        uint256 usdsBalance  = IERC20(Ethereum.USDS).balanceOf(ctx.proxy);
+        uint256 susdsBalance = IERC4626(Ethereum.SUSDS).balanceOf(ctx.proxy);  // The spUSDT PAU already holds the sUSDS backing.
+
+        v.susdsShares = IERC4626(Ethereum.SUSDS).previewDeposit(usdsAmount);
+
+        _callAsAgent(
+            ctx.relayer,
+            ctx.plannerAgent,
+            ctx.agent,
+            ctx.controller,
+            abi.encodeCall(IERC4626Controller.erc4626_deposit, (Ethereum.SUSDS, usdsAmount, v.susdsShares)),
+            0
+        );
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(depositKey), _decreasedRateLimit(depositLimit, usdsAmount));
+
+        assertEq(IERC20(Ethereum.USDS).balanceOf(ctx.proxy),    usdsBalance  - usdsAmount);
+        assertEq(IERC4626(Ethereum.SUSDS).balanceOf(ctx.proxy), susdsBalance + v.susdsShares);
+
+        assertApproxEqAbs(IERC4626(Ethereum.SUSDS).convertToAssets(v.susdsShares), usdsAmount, 2);  // Rounding
+    }
+
+    function _spUsdtE2ESkipOneDay(uint256 chainId, uint256 shares, uint256 depositAmount) internal returns (uint256 owed) {
+        _spUsdtE2ESelectFork(chainId);
+
+        skip(1 days);
+
+        _spUsdtPauE2ETimestamp[chainId] = block.timestamp;
+
+        owed = ISparkVaultV2Like(_getSpUsdtContext(chainId).vault).convertToAssets(shares);
+
+        assertGt(owed, depositAmount);  // Interest owed to the user
+    }
+
+    function _spUsdtE2ERedeemSusds(SpUsdtPauE2EVars memory v) internal {
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        SpUsdtContext memory ctx = _getSpUsdtContext(ChainIdUtils.Ethereum());
+
+        bytes32 depositKey  = IERC4626Controller(ctx.controller).erc4626_getDepositRateLimitKey(Ethereum.SUSDS, Ethereum.USDS);
+        bytes32 withdrawKey = IERC4626Controller(ctx.controller).erc4626_getWithdrawRateLimitKey(Ethereum.SUSDS);
+
+        uint256 depositLimit  = ctx.rateLimits.getCurrentRateLimit(depositKey);
+        uint256 withdrawLimit = ctx.rateLimits.getCurrentRateLimit(withdrawKey);
+        uint256 usdsBalance   = IERC20(Ethereum.USDS).balanceOf(ctx.proxy);
+        uint256 susdsBalance  = IERC4626(Ethereum.SUSDS).balanceOf(ctx.proxy);
+
+        v.usdsRedeemed = IERC4626(Ethereum.SUSDS).previewRedeem(v.susdsShares);
+
+        assertGt(v.usdsRedeemed, v.swapAmount * 1e12);  // Interest accrued
+
+        _callAsAgent(
+            ctx.relayer,
+            ctx.plannerAgent,
+            ctx.agent,
+            ctx.controller,
+            abi.encodeCall(IERC4626Controller.erc4626_redeem, (Ethereum.SUSDS, v.susdsShares, v.usdsRedeemed)),
+            0
+        );
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(withdrawKey), _decreasedRateLimit(withdrawLimit, v.usdsRedeemed));
+        assertEq(ctx.rateLimits.getCurrentRateLimit(depositKey),  _increasedRateLimit(ctx.rateLimits, depositKey, depositLimit, v.usdsRedeemed));
+
+        assertEq(IERC20(Ethereum.USDS).balanceOf(ctx.proxy),    usdsBalance  + v.usdsRedeemed);
+        assertEq(IERC4626(Ethereum.SUSDS).balanceOf(ctx.proxy), susdsBalance - v.susdsShares);
+    }
+
+    function _spUsdtE2ETransferToVault(uint256 chainId, uint256 amount) internal {
+        _spUsdtE2ESelectFork(chainId);
+
+        SpUsdtContext memory ctx = _getSpUsdtContext(chainId);
+
+        bytes32 transferKey = _getSpUsdtTransferRateLimitKey(ctx);
+
+        uint256 transferLimit = ctx.rateLimits.getCurrentRateLimit(transferKey);
+        uint256 proxyBalance  = IERC20(ctx.asset).balanceOf(ctx.proxy);
+        uint256 vaultBalance  = IERC20(ctx.asset).balanceOf(ctx.vault);
+
+        if (ctx.legacy) {
+            vm.prank(ctx.relayer);
+            ForeignController(ctx.controller).transferAsset(ctx.asset, ctx.vault, amount);
+        } else {
+            _callAsAgent(
+                ctx.relayer,
+                ctx.plannerAgent,
+                ctx.agent,
+                ctx.controller,
+                abi.encodeCall(ITransferAssetController.transferAsset_transfer, (ctx.asset, ctx.vault, amount)),
+                0
+            );
+        }
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey), _decreasedRateLimit(transferLimit, amount));
+
+        assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy), proxyBalance - amount);
+        assertEq(IERC20(ctx.asset).balanceOf(ctx.vault), vaultBalance + amount);
+    }
+
+    function _spUsdtE2ERedeem(uint256 chainId, uint256 shares, uint256 owed, SpUsdtPauE2EVars memory v) internal {
+        _spUsdtE2ESelectFork(chainId);
+
+        SpUsdtContext memory ctx = _getSpUsdtContext(chainId);
+
+        ISparkVaultV2Like vault = ISparkVaultV2Like(ctx.vault);
+        IERC20            asset = IERC20(ctx.asset);
+
+        uint256 vaultBalance = asset.balanceOf(ctx.vault);
+        uint256 totalAssets  = vault.totalAssets();
+        uint256 totalSupply  = vault.totalSupply();
+
+        assertEq(asset.balanceOf(v.user), 0);
+        assertEq(vault.balanceOf(v.user), shares);
+
+        assertEq(vault.convertToAssets(shares), owed);
+
+        vm.prank(v.user);
+        vault.redeem(shares, v.user, v.user);
+
+        assertEq(asset.balanceOf(v.user),    owed);
+        assertEq(asset.balanceOf(ctx.vault), vaultBalance - owed);
+
+        assertApproxEqAbs(vault.totalAssets(), totalAssets - owed, 1);  // Rounding
+        assertEq(vault.totalSupply(), totalSupply - shares);
+
+        assertEq(vault.balanceOf(v.user), 0);
+    }
+
     // spUSDC PAU E2E Steps
 
     function _runSpUsdcPauE2E() internal {
@@ -3722,26 +3720,24 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         // Step 1: The Spark Vaults agents (planner agent on Ethereum, ALM Relayer Multisig as a direct actor on X Layer)
         //         set the Ethereum and X Layer spUSDC VSR to 3%.
 
-        _sparkVaultPauE2ESetVsr(_getSpUsdcContext(ChainIdUtils.Ethereum()));
-        _sparkVaultPauE2ESetVsr(_getSpUsdcContext(ChainIdUtils.XLayer()));
+        _spUsdcE2ESetVsr(ChainIdUtils.Ethereum());
+        _spUsdcE2ESetVsr(ChainIdUtils.XLayer());
 
         // Steps 2 and 3: The user deposits 1_000_000e6 USDC to the Ethereum and X Layer spUSDC vaults.
 
-        v.ethShares    = _sparkVaultPauE2EDeposit(_getSpUsdcContext(ChainIdUtils.Ethereum()), v.user, v.depositAmount);
-        v.xlayerShares = _sparkVaultPauE2EDeposit(_getSpUsdcContext(ChainIdUtils.XLayer()),   v.user, v.depositAmount);
+        v.ethShares    = _spUsdcE2EDeposit(ChainIdUtils.Ethereum(), v);
+        v.xlayerShares = _spUsdcE2EDeposit(ChainIdUtils.XLayer(),   v);
 
         // Steps 4 and 5: The Spark Vaults agents take 1_000_000e6 USDC out of the Ethereum and X Layer spUSDC vaults
         //                using SparkVaultFacet.
 
-        _sparkVaultPauE2ETake(_getSpUsdcContext(ChainIdUtils.Ethereum()), v.depositAmount);
-        _sparkVaultPauE2ETake(_getSpUsdcContext(ChainIdUtils.XLayer()),   v.depositAmount);
+        _spUsdcE2ETake(ChainIdUtils.Ethereum(), v);
+        _spUsdcE2ETake(ChainIdUtils.XLayer(),   v);
 
         // Step 6: The X Layer Spark Vaults agent deposits 100_000e6 USDC to the X Layer Morpho USDC vault using
         //         ERC4626Facet.
 
-        _spUsdcE2EAccrueMorphoVault(v);
-
-        v.morphoShares = _sparkVaultPauE2EDepositERC4626(_getSpUsdcContext(ChainIdUtils.XLayer()), XLayer.USDC, v.xlayerMorphoAmount);
+        v.morphoShares = _spUsdcE2EDepositERC4626(ChainIdUtils.XLayer(), v.xlayerMorphoAmount, v);
 
         // Steps 7 and 8: The X Layer Spark Vaults agent bridges 900_000e6 USDC to the Ethereum spUSDC PAU using
         //                CCTPFacet and the message is relayed to Ethereum.
@@ -3750,30 +3746,22 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         // Step 9: The Ethereum Spark Vaults agent deposits 1_900_000e6 USDC to sUSDC using ERC4626Facet.
 
-        v.susdcShares = _sparkVaultPauE2EDepositERC4626(_getSpUsdcContext(ChainIdUtils.Ethereum()), Ethereum.USDC, v.depositAmount + v.xlayerBridgeAmount);
+        v.susdcShares = _spUsdcE2EDepositERC4626(ChainIdUtils.Ethereum(), v.depositAmount + v.xlayerBridgeAmount, v);
 
         // Step 10: Skip 1 day on Ethereum and X Layer to let sUSDC and both spUSDC vaults accrue yield.
 
-        v.ethOwed    = _sparkVaultPauE2ESkipOneDay(_getSpUsdcContext(ChainIdUtils.Ethereum()), v.ethShares,    v.depositAmount);
-        v.xlayerOwed = _sparkVaultPauE2ESkipOneDay(_getSpUsdcContext(ChainIdUtils.XLayer()),   v.xlayerShares, v.depositAmount);
+        v.ethOwed    = _spUsdcE2ESkipOneDay(ChainIdUtils.Ethereum(), v.ethShares,    v.depositAmount);
+        v.xlayerOwed = _spUsdcE2ESkipOneDay(ChainIdUtils.XLayer(),   v.xlayerShares, v.depositAmount);
 
         // Step 11: The Ethereum Spark Vaults agent redeems the sUSDC for 1_900_000e6 USDC + interest using
         //          ERC4626Facet.
 
-        v.usdcRedeemed = _sparkVaultPauE2ERedeemERC4626(_getSpUsdcContext(ChainIdUtils.Ethereum()), Ethereum.USDC, v.susdcShares);
-
-        assertGt(v.usdcRedeemed, v.depositAmount + v.xlayerBridgeAmount);  // Interest accrued
+        v.usdcRedeemed = _spUsdcE2ERedeemERC4626(ChainIdUtils.Ethereum(), v.susdcShares, v.depositAmount + v.xlayerBridgeAmount, v);
 
         // Step 12: The X Layer Spark Vaults agent redeems the Morpho USDC vault shares for 100_000e6 USDC using
         //          ERC4626Facet.
 
-        _spUsdcE2EAccrueMorphoVault(v);
-
-        v.morphoRedeemed = _sparkVaultPauE2ERedeemERC4626(_getSpUsdcContext(ChainIdUtils.XLayer()), XLayer.USDC, v.morphoShares);
-
-        // Morpho Vault V2 accrues interest once per transaction (`firstTotalAssets` is transient) and the whole test
-        // is one transaction, so the vault shows no interest after the deposit step.
-        assertApproxEqAbs(v.morphoRedeemed, v.xlayerMorphoAmount, 1);  // Rounding
+        v.morphoRedeemed = _spUsdcE2ERedeemERC4626(ChainIdUtils.XLayer(), v.morphoShares, v.xlayerMorphoAmount, v);
 
         // The X Layer PAU is short of what its vault owes the user by the amount it bridged out plus the interest
         // owed, the Ethereum PAU bridges that back.
@@ -3785,7 +3773,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         // Step 13: The Ethereum Spark Vaults agent transfers 1_000_000e6 USDC + interest to the Ethereum spUSDC vault
         //          using TransferAssetFacet.
 
-        _sparkVaultPauE2ETransferToVault(_getSpUsdcContext(ChainIdUtils.Ethereum()), v.ethOwed);
+        _spUsdcE2ETransferToVault(ChainIdUtils.Ethereum(), v.ethOwed);
 
         // Steps 14 and 15: The Ethereum Spark Vaults agent bridges 900_000e6 USDC + interest to the X Layer spUSDC
         //                  PAU using CCTPFacet and the message is relayed to X Layer.
@@ -3795,13 +3783,13 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         // Step 16: The X Layer Spark Vaults agent transfers 1_000_000e6 USDC + interest to the X Layer spUSDC vault
         //          using TransferAssetFacet.
 
-        _sparkVaultPauE2ETransferToVault(_getSpUsdcContext(ChainIdUtils.XLayer()), v.xlayerOwed);
+        _spUsdcE2ETransferToVault(ChainIdUtils.XLayer(), v.xlayerOwed);
 
         // Steps 17 and 18: The user redeems their spUSDC deposits and receives 1_000_000e6 USDC + interest on
         //                  Ethereum and X Layer.
 
-        _sparkVaultPauE2ERedeem(_getSpUsdcContext(ChainIdUtils.Ethereum()), v.user, v.ethShares,    v.ethOwed);
-        _sparkVaultPauE2ERedeem(_getSpUsdcContext(ChainIdUtils.XLayer()),   v.user, v.xlayerShares, v.xlayerOwed);
+        _spUsdcE2ERedeem(ChainIdUtils.Ethereum(), v.ethShares,    v.ethOwed,    v);
+        _spUsdcE2ERedeem(ChainIdUtils.XLayer(),   v.xlayerShares, v.xlayerOwed, v);
 
         // The X Layer spUSDC PAU is back to its pre-flow balances plus the Morpho USDC vault performance fee shares it
         // received as fee recipient, the yield above the spUSDC VSR stays in the Ethereum spUSDC PAU.
@@ -3811,7 +3799,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         assertEq(IERC20(XLayer.USDC).balanceOf(XLayer.SPUSDC_PAU_ALM_PROXY),                   v.xlayerPauUsdc);
         assertEq(IERC4626(XLayer.MORPHO_VAULT_V2_USDC).balanceOf(XLayer.SPUSDC_PAU_ALM_PROXY), v.xlayerPauMorphoShares + v.morphoFeeShares);
 
-        _sparkVaultPauE2ESelectFork(ChainIdUtils.Ethereum());
+        _spUsdcE2ESelectFork(ChainIdUtils.Ethereum());
 
         assertEq(IERC20(Ethereum.USDC).balanceOf(Ethereum.SPUSDC_PAU_ALM_PROXY),    v.ethPauUsdc + v.usdcRedeemed - v.ethOwed - v.bridgedBack);
         assertEq(IERC4626(Ethereum.SUSDC).balanceOf(Ethereum.SPUSDC_PAU_ALM_PROXY), v.ethPauSusdc);
@@ -3823,11 +3811,11 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     }
 
     function _spUsdcE2ESetUp(SpUsdcPauE2EVars memory v) internal {
-        // Each chain's clock is taken here and re-applied on every fork switch, see `_sparkVaultPauE2ESelectFork`.
+        // Each chain's clock is taken here and re-applied on every fork switch, see `_spUsdcE2ESelectFork`.
 
         chainData[ChainIdUtils.Ethereum()].domain.selectFork();
 
-        _sparkVaultPauE2ETimestamp[ChainIdUtils.Ethereum()] = block.timestamp;
+        _spUsdcPauE2ETimestamp[ChainIdUtils.Ethereum()] = block.timestamp;
 
         deal(Ethereum.USDC, v.user, v.depositAmount);
 
@@ -3836,7 +3824,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         chainData[ChainIdUtils.XLayer()].domain.selectFork();
 
-        _sparkVaultPauE2ETimestamp[ChainIdUtils.XLayer()] = block.timestamp;
+        _spUsdcPauE2ETimestamp[ChainIdUtils.XLayer()] = block.timestamp;
 
         deal(XLayer.USDC, v.user, v.depositAmount);
 
@@ -3844,12 +3832,164 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         v.xlayerPauMorphoShares = IERC4626(XLayer.MORPHO_VAULT_V2_USDC).balanceOf(XLayer.SPUSDC_PAU_ALM_PROXY);
     }
 
+    function _spUsdcE2ESelectFork(uint256 chainId) internal {
+        chainData[chainId].domain.selectFork();
+
+        vm.warp(_spUsdcPauE2ETimestamp[chainId]);
+    }
+
+    function _spUsdcE2ESetVsr(uint256 chainId) internal {
+        _spUsdcE2ESelectFork(chainId);
+
+        SpUsdcContext memory ctx = _getSpUsdcContext(chainId);
+
+        _spUsdcE2ECallAsAgent(ctx, ctx.vault, abi.encodeCall(ISparkVaultV2Like.setVsr, (THREE_PCT_VSR)));
+
+        assertEq(ISparkVaultV2Like(ctx.vault).vsr(), THREE_PCT_VSR);
+    }
+
+    function _spUsdcE2EDeposit(uint256 chainId, SpUsdcPauE2EVars memory v) internal returns (uint256 shares) {
+        _spUsdcE2ESelectFork(chainId);
+
+        SpUsdcContext memory ctx = _getSpUsdcContext(chainId);
+
+        ISparkVaultV2Like vault = ISparkVaultV2Like(ctx.vault);
+        IERC20            asset = IERC20(ctx.asset);
+
+        uint256 vaultBalance = asset.balanceOf(ctx.vault);
+        uint256 totalAssets  = vault.totalAssets();
+        uint256 totalSupply  = vault.totalSupply();
+
+        assertEq(asset.balanceOf(v.user), v.depositAmount);
+        assertEq(vault.balanceOf(v.user), 0);
+
+        vm.startPrank(v.user);
+        asset.forceApprove(ctx.vault, v.depositAmount);
+        shares = vault.deposit(v.depositAmount, v.user);
+        vm.stopPrank();
+
+        assertEq(asset.balanceOf(v.user),    0);
+        assertEq(asset.balanceOf(ctx.vault), vaultBalance + v.depositAmount);
+
+        assertApproxEqAbs(vault.totalAssets(), totalAssets + v.depositAmount, 1);  // Rounding
+        assertEq(vault.totalSupply(), totalSupply + shares);
+
+        assertEq(vault.balanceOf(v.user), shares);
+
+        assertApproxEqAbs(vault.convertToAssets(shares), v.depositAmount, 1);  // Rounding
+    }
+
+    function _spUsdcE2ETake(uint256 chainId, SpUsdcPauE2EVars memory v) internal {
+        _spUsdcE2ESelectFork(chainId);
+
+        SpUsdcContext memory ctx = _getSpUsdcContext(chainId);
+
+        bytes32 takeKey = ISparkVaultController(ctx.controller).sparkVault_getTakeRateLimitKey(ctx.vault);
+
+        uint256 takeLimit    = ctx.rateLimits.getCurrentRateLimit(takeKey);
+        uint256 vaultBalance = IERC20(ctx.asset).balanceOf(ctx.vault);
+        uint256 proxyBalance = IERC20(ctx.asset).balanceOf(ctx.proxy);
+        uint256 totalAssets  = ISparkVaultV2Like(ctx.vault).totalAssets();
+        uint256 totalSupply  = ISparkVaultV2Like(ctx.vault).totalSupply();
+
+        _spUsdcE2ECallAsAgent(
+            ctx,
+            ctx.controller,
+            abi.encodeCall(ISparkVaultController.sparkVault_take, (ctx.vault, v.depositAmount))
+        );
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(takeKey), _decreasedRateLimit(takeLimit, v.depositAmount));
+
+        assertEq(IERC20(ctx.asset).balanceOf(ctx.vault), vaultBalance - v.depositAmount);
+        assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy), proxyBalance + v.depositAmount);
+
+        // Taking moves idle liquidity out, it does not change the vault's accounting.
+        assertEq(ISparkVaultV2Like(ctx.vault).totalAssets(), totalAssets);
+        assertEq(ISparkVaultV2Like(ctx.vault).totalSupply(), totalSupply);
+
+        _spUsdcE2ERecordUsedKey(chainId, takeKey);
+    }
+
+    function _spUsdcE2EDepositERC4626(uint256 chainId, uint256 amount, SpUsdcPauE2EVars memory v) internal returns (uint256 shares) {
+        _spUsdcE2ESelectFork(chainId);
+
+        SpUsdcContext memory ctx = _getSpUsdcContext(chainId);
+
+        _spUsdcE2EAccrueYieldVault(chainId, v);
+
+        bytes32 depositKey = IERC4626Controller(ctx.controller).erc4626_getDepositRateLimitKey(ctx.yieldVault, ctx.asset);
+
+        uint256 depositLimit = ctx.rateLimits.getCurrentRateLimit(depositKey);
+        uint256 assetBalance = IERC20(ctx.asset).balanceOf(ctx.proxy);
+        uint256 shareBalance = IERC4626(ctx.yieldVault).balanceOf(ctx.proxy);  // The PAU can already hold backing.
+
+        shares = IERC4626(ctx.yieldVault).previewDeposit(amount);
+
+        _spUsdcE2ECallAsAgent(
+            ctx,
+            ctx.controller,
+            abi.encodeCall(IERC4626Controller.erc4626_deposit, (ctx.yieldVault, amount, shares))
+        );
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(depositKey), _decreasedRateLimit(depositLimit, amount));
+
+        assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy),        assetBalance - amount);
+        assertEq(IERC4626(ctx.yieldVault).balanceOf(ctx.proxy), shareBalance + shares);
+
+        assertApproxEqAbs(IERC4626(ctx.yieldVault).convertToAssets(shares), amount, 2);  // Rounding
+
+        _spUsdcE2ERecordUsedKey(chainId, depositKey);
+    }
+
+    function _spUsdcE2ERedeemERC4626(uint256 chainId, uint256 shares, uint256 deposited, SpUsdcPauE2EVars memory v)
+        internal returns (uint256 redeemed)
+    {
+        _spUsdcE2ESelectFork(chainId);
+
+        SpUsdcContext memory ctx = _getSpUsdcContext(chainId);
+
+        _spUsdcE2EAccrueYieldVault(chainId, v);
+
+        bytes32 depositKey  = IERC4626Controller(ctx.controller).erc4626_getDepositRateLimitKey(ctx.yieldVault, ctx.asset);
+        bytes32 withdrawKey = IERC4626Controller(ctx.controller).erc4626_getWithdrawRateLimitKey(ctx.yieldVault);
+
+        uint256 depositLimit  = ctx.rateLimits.getCurrentRateLimit(depositKey);
+        uint256 withdrawLimit = ctx.rateLimits.getCurrentRateLimit(withdrawKey);
+        uint256 assetBalance  = IERC20(ctx.asset).balanceOf(ctx.proxy);
+        uint256 shareBalance  = IERC4626(ctx.yieldVault).balanceOf(ctx.proxy);
+
+        redeemed = IERC4626(ctx.yieldVault).previewRedeem(shares);
+
+        if (chainId == ChainIdUtils.XLayer()) {
+            // Morpho Vault V2 accrues interest once per transaction (`firstTotalAssets` is transient) and the whole
+            // test is one transaction, so the vault shows no interest after the deposit step.
+            assertApproxEqAbs(redeemed, deposited, 1);  // Rounding
+        } else {
+            assertGt(redeemed, deposited);  // Interest accrued
+        }
+
+        _spUsdcE2ECallAsAgent(
+            ctx,
+            ctx.controller,
+            abi.encodeCall(IERC4626Controller.erc4626_redeem, (ctx.yieldVault, shares, redeemed))
+        );
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(withdrawKey), _decreasedRateLimit(withdrawLimit, redeemed));
+        assertEq(ctx.rateLimits.getCurrentRateLimit(depositKey),  _increasedRateLimit(ctx.rateLimits, depositKey, depositLimit, redeemed));
+
+        assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy),        assetBalance + redeemed);
+        assertEq(IERC4626(ctx.yieldVault).balanceOf(ctx.proxy), shareBalance - shares);
+
+        _spUsdcE2ERecordUsedKey(chainId, depositKey);
+        _spUsdcE2ERecordUsedKey(chainId, withdrawKey);
+    }
+
     // The X Layer spUSDC PAU ALMProxy is the performance fee recipient of the X Layer Morpho USDC vault, which mints
     // the fee shares on the first interaction of a block. Accruing before a step keeps them out of its share deltas.
-    function _spUsdcE2EAccrueMorphoVault(SpUsdcPauE2EVars memory v) internal {
-        SparkVaultPauContext memory ctx = _getSpUsdcContext(ChainIdUtils.XLayer());
+    function _spUsdcE2EAccrueYieldVault(uint256 chainId, SpUsdcPauE2EVars memory v) internal {
+        if (chainId != ChainIdUtils.XLayer()) return;
 
-        _sparkVaultPauE2ESelectFork(ctx.chainId);
+        SpUsdcContext memory ctx = _getSpUsdcContext(chainId);
 
         assertEq(IMorphoVaultV2Like(ctx.yieldVault).performanceFeeRecipient(), ctx.proxy);
 
@@ -3864,15 +4004,15 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     function _spUsdcE2EBridge(uint256 chainId, uint256 amount) internal {
         uint256 destinationChainId = chainId == ChainIdUtils.Ethereum() ? ChainIdUtils.XLayer() : ChainIdUtils.Ethereum();
 
-        SparkVaultPauContext memory ctx            = _getSpUsdcContext(chainId);
-        SparkVaultPauContext memory destinationCtx = _getSpUsdcContext(destinationChainId);
+        SpUsdcContext memory ctx            = _getSpUsdcContext(chainId);
+        SpUsdcContext memory destinationCtx = _getSpUsdcContext(destinationChainId);
 
-        _sparkVaultPauE2ESelectFork(destinationChainId);
+        _spUsdcE2ESelectFork(destinationChainId);
 
         uint256 destinationProxyBalance = IERC20(destinationCtx.asset).balanceOf(destinationCtx.proxy);
         uint256 destinationTotalSupply  = IERC20(destinationCtx.asset).totalSupply();
 
-        _sparkVaultPauE2ESelectFork(chainId);
+        _spUsdcE2ESelectFork(chainId);
 
         bytes32 aggregateKey = IPAUControllerLike(ctx.controller).cctp_toCCTPRateLimitKey();
         bytes32 domainKey    = IPAUControllerLike(ctx.controller).cctp_getToDomainRateLimitKey(destinationCtx.cctpDomain);
@@ -3882,11 +4022,10 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         uint256 proxyBalance   = IERC20(ctx.asset).balanceOf(ctx.proxy);
         uint256 totalSupply    = IERC20(ctx.asset).totalSupply();
 
-        _sparkVaultPauE2ECallAsAgent(
+        _spUsdcE2ECallAsAgent(
             ctx,
             ctx.controller,
-            abi.encodeCall(IPAUControllerLike.cctp_transfer, (amount, destinationCtx.cctpDomain, 0)),
-            0
+            abi.encodeCall(IPAUControllerLike.cctp_transfer, (amount, destinationCtx.cctpDomain, 0))
         );
 
         assertEq(ctx.rateLimits.getCurrentRateLimit(aggregateKey), _decreasedRateLimit(aggregateLimit, amount));
@@ -3896,8 +4035,8 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy), proxyBalance - amount);
         assertEq(IERC20(ctx.asset).totalSupply(),        totalSupply  - amount);
 
-        _sparkVaultPauE2ERecordUsedKey(ctx, aggregateKey);
-        _sparkVaultPauE2ERecordUsedKey(ctx, domainKey);
+        _spUsdcE2ERecordUsedKey(chainId, aggregateKey);
+        _spUsdcE2ERecordUsedKey(chainId, domainKey);
 
         Bridge storage bridge = chainData[ChainIdUtils.XLayer()].bridges[XLAYER_CCTP_V2_BRIDGE_INDEX];
 
@@ -3907,22 +4046,107 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
             CCTPV2BridgeTesting.relayMessagesToSource(bridge, true);
         }
 
-        _sparkVaultPauE2ESelectFork(destinationChainId);
+        _spUsdcE2ESelectFork(destinationChainId);
 
         // The full amount is minted to the destination spUSDC PAU ALMProxy, no fee is taken.
         assertEq(IERC20(destinationCtx.asset).balanceOf(destinationCtx.proxy), destinationProxyBalance + amount);
         assertEq(IERC20(destinationCtx.asset).totalSupply(),                   destinationTotalSupply  + amount);
     }
 
+    function _spUsdcE2ESkipOneDay(uint256 chainId, uint256 shares, uint256 depositAmount) internal returns (uint256 owed) {
+        _spUsdcE2ESelectFork(chainId);
+
+        skip(1 days);
+
+        _spUsdcPauE2ETimestamp[chainId] = block.timestamp;
+
+        owed = ISparkVaultV2Like(_getSpUsdcContext(chainId).vault).convertToAssets(shares);
+
+        assertGt(owed, depositAmount);  // Interest owed to the user
+    }
+
+    function _spUsdcE2ETransferToVault(uint256 chainId, uint256 amount) internal {
+        _spUsdcE2ESelectFork(chainId);
+
+        SpUsdcContext memory ctx = _getSpUsdcContext(chainId);
+
+        bytes32 transferKey = ITransferAssetController(ctx.controller).transferAsset_getTransferRateLimitKey(ctx.asset, ctx.vault);
+
+        uint256 transferLimit = ctx.rateLimits.getCurrentRateLimit(transferKey);
+        uint256 proxyBalance  = IERC20(ctx.asset).balanceOf(ctx.proxy);
+        uint256 vaultBalance  = IERC20(ctx.asset).balanceOf(ctx.vault);
+
+        _spUsdcE2ECallAsAgent(
+            ctx,
+            ctx.controller,
+            abi.encodeCall(ITransferAssetController.transferAsset_transfer, (ctx.asset, ctx.vault, amount))
+        );
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey), _decreasedRateLimit(transferLimit, amount));
+
+        assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy), proxyBalance - amount);
+        assertEq(IERC20(ctx.asset).balanceOf(ctx.vault), vaultBalance + amount);
+
+        _spUsdcE2ERecordUsedKey(chainId, transferKey);
+    }
+
+    function _spUsdcE2ERedeem(uint256 chainId, uint256 shares, uint256 owed, SpUsdcPauE2EVars memory v) internal {
+        _spUsdcE2ESelectFork(chainId);
+
+        SpUsdcContext memory ctx = _getSpUsdcContext(chainId);
+
+        ISparkVaultV2Like vault = ISparkVaultV2Like(ctx.vault);
+        IERC20            asset = IERC20(ctx.asset);
+
+        uint256 vaultBalance = asset.balanceOf(ctx.vault);
+        uint256 totalAssets  = vault.totalAssets();
+        uint256 totalSupply  = vault.totalSupply();
+
+        assertEq(asset.balanceOf(v.user), 0);
+        assertEq(vault.balanceOf(v.user), shares);
+
+        assertEq(vault.convertToAssets(shares), owed);
+
+        vm.prank(v.user);
+        vault.redeem(shares, v.user, v.user);
+
+        assertEq(asset.balanceOf(v.user),    owed);
+        assertEq(asset.balanceOf(ctx.vault), vaultBalance - owed);
+
+        assertApproxEqAbs(vault.totalAssets(), totalAssets - owed, 1);  // Rounding
+        assertEq(vault.totalSupply(), totalSupply - shares);
+
+        assertEq(vault.balanceOf(v.user), 0);
+    }
+
     function _spUsdcE2EAssertRateLimitKeysCovered(uint256 chainId) internal {
         bytes32[] memory rateLimitKeys = _getSpUsdcRateLimitKeys(chainId);
-        bytes32[] memory usedKeys      = _sparkVaultPauE2EUsedKeys[address(_getSpUsdcContext(chainId).rateLimits)];
+        bytes32[] memory usedKeys      = _spUsdcPauE2EUsedKeys[chainId];
 
         assertGt(rateLimitKeys.length, 0);
 
         rateLimitKeys = _removeAll(rateLimitKeys, usedKeys);
 
         assertEq(rateLimitKeys.length, 0, "Rate limit keys not fully covered");
+    }
+
+    function _spUsdcE2ERecordUsedKey(uint256 chainId, bytes32 key) internal {
+        bytes32[] storage usedKeys = _spUsdcPauE2EUsedKeys[chainId];
+
+        for (uint256 i = 0; i < usedKeys.length; ++i) {
+            if (usedKeys[i] == key) return;
+        }
+
+        usedKeys.push(key);
+    }
+
+    function _spUsdcE2ECallAsAgent(SpUsdcContext memory ctx, address target, bytes memory data) internal {
+        if (ctx.plannerAgent == address(0)) {
+            vm.prank(ctx.relayer);
+            IAdministeredAgentLike(ctx.agent).call(target, data);
+        } else {
+            _callAsAgent(ctx.relayer, ctx.plannerAgent, ctx.agent, target, data, 0);
+        }
     }
 
     /**********************************************************************************************/
@@ -4998,10 +5222,9 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         );
     }
 
-    function _getSpUsdtContext(uint256 chainId) internal pure returns (SparkVaultPauContext memory ctx) {
+    function _getSpUsdtContext(uint256 chainId) internal pure returns (SpUsdtContext memory ctx) {
         if (chainId == ChainIdUtils.Ethereum()) {
-            return SparkVaultPauContext({
-                chainId      : chainId,
+            return SpUsdtContext({
                 legacy       : false,
                 controller   : Ethereum.SPUSDT_PAU_CONTROLLER,
                 proxy        : Ethereum.SPUSDT_PAU_ALM_PROXY,
@@ -5011,14 +5234,11 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
                 relayer      : Ethereum.ALM_RELAYER_MULTISIG,
                 vault        : Ethereum.SPARK_VAULT_V2_SPUSDT,
                 asset        : Ethereum.USDT,
-                yieldVault   : Ethereum.SUSDS,
                 oft          : Ethereum.USDT_OFT,
-                endpointId   : LZ_EID_ETHEREUM,
-                cctpDomain   : 0
+                endpointId   : LZ_EID_ETHEREUM
             });
         } else if (chainId == ChainIdUtils.ArbitrumOne()) {
-            return SparkVaultPauContext({
-                chainId      : chainId,
+            return SpUsdtContext({
                 legacy       : false,
                 controller   : Arbitrum.SPUSDT_PAU_CONTROLLER,
                 proxy        : Arbitrum.SPUSDT_PAU_ALM_PROXY,
@@ -5028,14 +5248,11 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
                 relayer      : Arbitrum.ALM_RELAYER_MULTISIG,
                 vault        : Arbitrum.SPARK_VAULT_V2_SPUSDT,
                 asset        : Arbitrum.USDT0,
-                yieldVault   : address(0),
                 oft          : Arbitrum.USDT_OFT,
-                endpointId   : LZ_EID_ARBITRUM,
-                cctpDomain   : 0
+                endpointId   : LZ_EID_ARBITRUM
             });
         } else if (chainId == ChainIdUtils.XLayer()) {
-            return SparkVaultPauContext({
-                chainId      : chainId,
+            return SpUsdtContext({
                 legacy       : true,
                 controller   : XLayer.ALM_CONTROLLER,
                 proxy        : XLayer.ALM_PROXY,
@@ -5045,21 +5262,17 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
                 relayer      : XLayer.ALM_RELAYER_MULTISIG,
                 vault        : XLayer.SPARK_VAULT_V2_SPUSDT,
                 asset        : XLayer.USDT0,
-                yieldVault   : address(0),
                 oft          : XLayer.USDT0_OFT,
-                endpointId   : LZ_EID_XLAYER,
-                cctpDomain   : 0
+                endpointId   : LZ_EID_XLAYER
             });
         }
 
         revert("SLL/unknown spUSDT chain");
     }
 
-    function _getSpUsdcContext(uint256 chainId) internal pure returns (SparkVaultPauContext memory ctx) {
+    function _getSpUsdcContext(uint256 chainId) internal pure returns (SpUsdcContext memory ctx) {
         if (chainId == ChainIdUtils.Ethereum()) {
-            return SparkVaultPauContext({
-                chainId      : chainId,
-                legacy       : false,
+            return SpUsdcContext({
                 controller   : Ethereum.SPUSDC_PAU_CONTROLLER,
                 proxy        : Ethereum.SPUSDC_PAU_ALM_PROXY,
                 rateLimits   : IRateLimits(Ethereum.SPUSDC_PAU_RATE_LIMITS),
@@ -5069,14 +5282,10 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
                 vault        : Ethereum.SPARK_VAULT_V2_SPUSDC,
                 asset        : Ethereum.USDC,
                 yieldVault   : Ethereum.SUSDC,
-                oft          : address(0),
-                endpointId   : 0,
                 cctpDomain   : CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM
             });
         } else if (chainId == ChainIdUtils.XLayer()) {
-            return SparkVaultPauContext({
-                chainId      : chainId,
-                legacy       : false,
+            return SpUsdcContext({
                 controller   : XLayer.SPUSDC_PAU_CONTROLLER,
                 proxy        : XLayer.SPUSDC_PAU_ALM_PROXY,
                 rateLimits   : IRateLimits(XLayer.SPUSDC_PAU_RATE_LIMITS),
@@ -5086,8 +5295,6 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
                 vault        : XLayer.SPARK_VAULT_V2_SPUSDC,
                 asset        : XLayer.USDC,
                 yieldVault   : XLayer.MORPHO_VAULT_V2_USDC,
-                oft          : address(0),
-                endpointId   : 0,
                 cctpDomain   : CCTP_DOMAIN_ID_CIRCLE_XLAYER
             });
         }
@@ -5134,7 +5341,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         }
     }
 
-    function _getSparkVaultPauTakeRateLimitKey(SparkVaultPauContext memory ctx) internal view returns (bytes32) {
+    function _getSpUsdtTakeRateLimitKey(SpUsdtContext memory ctx) internal view returns (bytes32) {
         if (ctx.legacy) {
             return RateLimitHelpers.makeAddressKey(ForeignController(ctx.controller).LIMIT_SPARK_VAULT_TAKE(), ctx.vault);
         }
@@ -5142,7 +5349,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         return ISparkVaultController(ctx.controller).sparkVault_getTakeRateLimitKey(ctx.vault);
     }
 
-    function _getSparkVaultPauTransferRateLimitKey(SparkVaultPauContext memory ctx) internal view returns (bytes32) {
+    function _getSpUsdtTransferRateLimitKey(SpUsdtContext memory ctx) internal view returns (bytes32) {
         if (ctx.legacy) {
             return RateLimitHelpers.makeAddressAddressKey(ForeignController(ctx.controller).LIMIT_ASSET_TRANSFER(), ctx.asset, ctx.vault);
         }
@@ -5150,7 +5357,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         return ITransferAssetController(ctx.controller).transferAsset_getTransferRateLimitKey(ctx.asset, ctx.vault);
     }
 
-    function _getSpUsdtLayerZeroTransferRateLimitKey(SparkVaultPauContext memory ctx, address destinationOft, uint32 destinationEndpointId)
+    function _getSpUsdtLayerZeroTransferRateLimitKey(SpUsdtContext memory ctx, address destinationOft, uint32 destinationEndpointId)
         internal view returns (bytes32)
     {
         if (ctx.legacy) {
