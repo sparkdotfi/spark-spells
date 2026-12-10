@@ -6,7 +6,6 @@ import { BeaconConfig } from "../../../lib/diamond-pau/src/libraries/BeaconConfi
 import { IController } from "../../../lib/diamond-pau/src/interfaces/IController.sol";
 import { IRateLimits } from "../../../lib/diamond-pau/src/interfaces/IRateLimits.sol";
 
-import { IAaveController }          from "../../../lib/diamond-pau/src/facets/aave/IAaveController.sol";
 import { ICCTPController }          from "../../../lib/diamond-pau/src/facets/cctp/ICCTPController.sol";
 import { ILayerZeroController }     from "../../../lib/diamond-pau/src/facets/layer-zero/ILayerZeroController.sol";
 import { ISparkVaultController }    from "../../../lib/diamond-pau/src/facets/spark-vault/ISparkVaultController.sol";

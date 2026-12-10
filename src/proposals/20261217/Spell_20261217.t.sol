@@ -42,7 +42,9 @@ import { CCTPForwarder } from "../../../lib/xchain-helpers/src/forwarders/CCTPFo
 
 import { Bridge }                from "../../../lib/xchain-helpers/src/testing/Bridge.sol";
 import { Domain, DomainHelpers } from "../../../lib/xchain-helpers/src/testing/Domain.sol";
-import { CCTPV2BridgeTesting }   from "../../../lib/xchain-helpers/src/testing/bridges/CCTPV2BridgeTesting.sol";
+import { RecordedLogs }          from "../../../lib/xchain-helpers/src/testing/utils/RecordedLogs.sol";
+
+import { CCTPV2BridgeTesting, IMessengerV2 } from "../../../lib/xchain-helpers/src/testing/bridges/CCTPV2BridgeTesting.sol";
 
 import { ChainIdUtils } from "../../libraries/ChainIdUtils.sol";
 
@@ -985,25 +987,43 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(eth_spUSDCPAU_rateLimits.getCurrentRateLimit(eth_spUSDCPAU_controller.cctp_getToDomainRateLimitKey(CCTP_DOMAIN_ID_XLAYER)), 0);
 
-        // The full maximum reaches the X Layer spUSDC PAU ALM Proxy.
+        // The controller splits the transfer into five burns of the 10,000,000 USDC limit per message.
+        assertEq(ITokenMinterLike(ITokenMessengerLike(Ethereum.CCTP_TOKEN_MESSENGER).localMinter()).burnLimitsPerMessage(Ethereum.USDC), 10_000_000e6);
+
+        VmSafe.Log[] memory messages = RecordedLogs.ingestAndFilterLogs(bridge, true, keccak256("MessageSent(bytes)"), bridge.sourceCrossChainMessenger);
+
+        assertEq(messages.length, 5);
+
         chainData[ChainIdUtils.XLayer()].domain.selectFork();
 
         IERC20 xlayerUsdc = IERC20(XLayer.USDC);
 
         uint256 xlayerBalanceBefore = xlayerUsdc.balanceOf(XLayer.SPUSDC_PAU_ALM_PROXY);
 
-        // Circle tops up the X Layer USDC minter allowance off-chain (20,322,113.581302 USDC at the fork block); the
-        // fork raises it so the whole transfer mints in one relay.
+        // The X Layer USDC minter allowance covers two of the five messages. The other three cannot mint until Circle
+        // tops the allowance up off-chain; they stay unreceived, so nothing is lost.
         address xlayerTokenMinter = ITokenMessengerLike(xlayer_spUSDCPAU_controller.cctp_cctp()).localMinter();
 
         assertEq(IFiatTokenLike(XLayer.USDC).minterAllowance(xlayerTokenMinter), 20_322_113.581302e6);
 
+        for (uint256 i = 0; i < 5; ++i) {
+            if (i >= 2) vm.expectRevert("FiatToken: mint amount exceeds minterAllowance");
+            _receiveCctpMessage(bridge, messages[i]);
+        }
+
+        assertEq(xlayerUsdc.balanceOf(XLayer.SPUSDC_PAU_ALM_PROXY),              xlayerBalanceBefore + 20_000_000e6);
+        assertEq(IFiatTokenLike(XLayer.USDC).minterAllowance(xlayerTokenMinter), 322_113.581302e6);
+
+        // Once the allowance is raised the three outstanding messages land.
         vm.prank(IFiatTokenLike(XLayer.USDC).masterMinter());
-        IFiatTokenLike(XLayer.USDC).configureMinter(xlayerTokenMinter, 50_000_000e6);
+        IFiatTokenLike(XLayer.USDC).configureMinter(xlayerTokenMinter, 30_000_000e6);
 
-        CCTPV2BridgeTesting.relayMessagesToDestination(bridge, true);
+        for (uint256 i = 2; i < 5; ++i) {
+            _receiveCctpMessage(bridge, messages[i]);
+        }
 
-        assertEq(xlayerUsdc.balanceOf(XLayer.SPUSDC_PAU_ALM_PROXY), xlayerBalanceBefore + 50_000_000e6);
+        assertEq(xlayerUsdc.balanceOf(XLayer.SPUSDC_PAU_ALM_PROXY),              xlayerBalanceBefore + 50_000_000e6);
+        assertEq(IFiatTokenLike(XLayer.USDC).minterAllowance(xlayerTokenMinter), 0);
     }
 
     /**********************************************************************************************/
@@ -1186,6 +1206,94 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(adapter.timelock(IMorphoMarketV1AdapterLike.increaseTimelock.selector), 7 days);
         assertEq(adapter.timelock(IMorphoMarketV1AdapterLike.burnShares.selector),       3 days);
         assertEq(adapter.timelock(IMorphoMarketV1AdapterLike.setSkimRecipient.selector), 3 days);
+    }
+
+    function test_ETHEREUM_sentoraPyusdVault_allocateAndDeallocate() external onChain(ChainIdUtils.Ethereum()) {
+        IERC20             pyusd   = IERC20(Ethereum.PYUSD);
+        IMorphoVaultV2Like vault   = IMorphoVaultV2Like(SENTORA_PYUSD_VAULT);
+        address            adapter = SENTORA_PYUSD_VAULT_ADAPTER;
+
+        MarketParams memory wethMarket  = _pyusdMarket(Ethereum.WETH,  WETH_PYUSD_ORACLE,  0.86e18);
+        MarketParams memory wbtcMarket  = _pyusdMarket(Ethereum.WBTC,  WBTC_PYUSD_ORACLE,  0.86e18);
+        MarketParams memory cbbtcMarket = _pyusdMarket(Ethereum.CBBTC, CBBTC_PYUSD_ORACLE, 0.86e18);
+        MarketParams memory weethMarket = _pyusdMarket(Ethereum.WEETH, WEETH_PYUSD_ORACLE, 0.77e18);
+
+        _executeAllPayloadsAndBridges();
+
+        deal(Ethereum.PYUSD, Ethereum.ALM_PROXY, 10_000_000e6);
+
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        eth_legacy_controller.depositERC4626(SENTORA_PYUSD_VAULT, 10_000_000e6, 0);
+
+        // No liquidity adapter: the deposit and the dead deposit sit idle in the vault.
+        assertEq(pyusd.balanceOf(address(vault)),                                       10_000_001e6);
+        assertEq(IMorphoMarketV1AdapterLike(adapter).marketIdsLength(),                 0);
+        assertEq(_adapterSupplyShares(Ethereum.MORPHO, adapter, WETH_PYUSD_MARKET_ID),  0);
+        assertEq(_adapterSupplyShares(Ethereum.MORPHO, adapter, WBTC_PYUSD_MARKET_ID),  0);
+        assertEq(_adapterSupplyShares(Ethereum.MORPHO, adapter, CBBTC_PYUSD_MARKET_ID), 0);
+        assertEq(_adapterSupplyShares(Ethereum.MORPHO, adapter, WEETH_PYUSD_MARKET_ID), 0);
+
+        // The ALM Proxy holds the shares and Spark's sentinel can only deallocate: neither can allocate.
+        vm.expectRevert(abi.encodeWithSignature("Unauthorized()"));
+        vm.prank(Ethereum.ALM_PROXY);
+        vault.allocate(adapter, abi.encode(wethMarket), 1e6);
+
+        vm.expectRevert(abi.encodeWithSignature("Unauthorized()"));
+        vm.prank(SPARK_SENTINEL);
+        vault.allocate(adapter, abi.encode(wethMarket), 1e6);
+
+        // Sentora allocates the SLL deposit across the four markets.
+        vm.prank(SENTORA_ALLOCATOR);
+        vault.allocate(adapter, abi.encode(wethMarket), 3_000_000e6);
+
+        vm.prank(SENTORA_ALLOCATOR);
+        vault.allocate(adapter, abi.encode(wbtcMarket), 3_000_000e6);
+
+        vm.prank(SENTORA_SAFE);
+        vault.allocate(adapter, abi.encode(cbbtcMarket), 3_000_000e6);
+
+        vm.prank(SENTORA_SAFE);
+        vault.allocate(adapter, abi.encode(weethMarket), 1_000_000e6);
+
+        assertEq(pyusd.balanceOf(address(vault)),                       1e6);
+        assertEq(IMorphoMarketV1AdapterLike(adapter).marketIdsLength(), 4);
+
+        assertGt(_adapterSupplyShares(Ethereum.MORPHO, adapter, WETH_PYUSD_MARKET_ID),  0);
+        assertGt(_adapterSupplyShares(Ethereum.MORPHO, adapter, WBTC_PYUSD_MARKET_ID),  0);
+        assertGt(_adapterSupplyShares(Ethereum.MORPHO, adapter, CBBTC_PYUSD_MARKET_ID), 0);
+        assertGt(_adapterSupplyShares(Ethereum.MORPHO, adapter, WEETH_PYUSD_MARKET_ID), 0);
+
+        assertApproxEqAbs(vault.totalAssets(), 10_000_001e6, 4);
+
+        // The idle balance no longer covers the SLL position, and without a liquidity adapter the vault does not
+        // pull from the markets on withdrawal.
+        vm.expectRevert(abi.encodeWithSignature("TransferReverted()"));
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        eth_legacy_controller.withdrawERC4626(SENTORA_PYUSD_VAULT, 10_000_000e6, type(uint256).max);
+
+        // Spark's sentinel pulls the funds back without Sentora. Morpho rounds the shares burned up, so one unit stays
+        // behind in each market.
+        vm.prank(SPARK_SENTINEL);
+        vault.deallocate(adapter, abi.encode(wethMarket), 3_000_000e6 - 1);
+
+        vm.prank(SPARK_SENTINEL);
+        vault.deallocate(adapter, abi.encode(wbtcMarket), 3_000_000e6 - 1);
+
+        vm.prank(SPARK_SENTINEL);
+        vault.deallocate(adapter, abi.encode(cbbtcMarket), 3_000_000e6 - 1);
+
+        vm.prank(SPARK_SENTINEL);
+        vault.deallocate(adapter, abi.encode(weethMarket), 1_000_000e6 - 1);
+
+        assertEq(pyusd.balanceOf(address(vault)), 10_000_001e6 - 4);
+
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        eth_legacy_controller.withdrawERC4626(SENTORA_PYUSD_VAULT, 10_000_000e6 - 4, type(uint256).max);
+
+        assertEq(pyusd.balanceOf(Ethereum.ALM_PROXY), 10_000_000e6 - 4);
+        assertEq(pyusd.balanceOf(address(vault)),     1e6);
+
+        assertApproxEqAbs(vault.convertToAssets(vault.balanceOf(Ethereum.ALM_PROXY)), 4, 4);
     }
 
     function test_ETHEREUM_sentoraPyusdVaultRoleEvents() external onChain(ChainIdUtils.Ethereum()) {
@@ -1870,6 +1978,32 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         _bridgeUSDCToMainnet_pau(50_000_000e6, ChainIdUtils.Base(), address(base_sllPau_controller));
     }
 
+    function test_BASE_sll_cctpV1_transferPaused() external onChain(ChainIdUtils.Base()) {
+        address tokenMinter = ITokenMessengerLike(Base.CCTP_TOKEN_MESSENGER_V1).localMinter();
+
+        assertEq(ITokenMinterLike(tokenMinter).burnLimitsPerMessage(Base.USDC), 0);
+
+        bytes32 domainKey = RateLimitHelpers.makeUint32Key(base_legacy_controller.LIMIT_USDC_TO_DOMAIN(), CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM);
+
+        _assertRateLimit(Base.ALM_RATE_LIMITS, domainKey, 200_000_000e6, uint256(500_000_000e6) / 1 days);
+
+        deal(Base.USDC, Base.ALM_PROXY, 1e6, true);
+
+        vm.expectRevert("Amount must be nonzero");
+        vm.prank(Base.ALM_RELAYER_MULTISIG);
+        base_legacy_controller.transferUSDCToCCTP(1e6, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM);
+
+        _executeAllPayloadsAndBridges();
+
+        _assertRateLimit(Base.ALM_RATE_LIMITS, domainKey, 200_000_000e6, uint256(500_000_000e6) / 1 days);
+
+        vm.expectRevert("Amount must be nonzero");
+        vm.prank(Base.ALM_RELAYER_MULTISIG);
+        base_legacy_controller.transferUSDCToCCTP(1e6, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM);
+
+        assertEq(IERC20(Base.USDC).balanceOf(Base.ALM_PROXY), 1e6);
+    }
+
     /**********************************************************************************************/
     /*** E2E                                                                                    ***/
     /**********************************************************************************************/
@@ -1970,7 +2104,18 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     }
 
     function _adapterSupplyShares(bytes32 marketId) internal view returns (uint256) {
-        return IMorpho(XLayer.MORPHO).position(Id.wrap(marketId), SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER).supplyShares;
+        return _adapterSupplyShares(XLayer.MORPHO, SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER, marketId);
+    }
+
+    function _adapterSupplyShares(address morpho, address adapter, bytes32 marketId) internal view returns (uint256) {
+        return IMorpho(morpho).position(Id.wrap(marketId), adapter).supplyShares;
+    }
+
+    function _receiveCctpMessage(Bridge storage bridge, VmSafe.Log memory messageLog) internal {
+        IMessengerV2(bridge.destinationCrossChainMessenger).receiveMessage(
+            CCTPV2BridgeTesting.processMessage(abi.decode(messageLog.data, (bytes))),
+            ""
+        );
     }
 
     function _pyusdMarket(address collateral, address oracle, uint256 lltv) internal pure returns (MarketParams memory) {
