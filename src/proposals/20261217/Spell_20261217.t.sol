@@ -5,6 +5,7 @@ import { VmSafe } from "../../../lib/forge-std/src/Vm.sol";
 
 import { IERC20 }                   from "../../../lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import { IERC4626 }                 from "../../../lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol";
+import { IAccessControl }           from "../../../lib/openzeppelin-contracts/contracts/access/IAccessControl.sol";
 import { IAccessControlEnumerable } from "../../../lib/openzeppelin-contracts/contracts/access/extensions/IAccessControlEnumerable.sol";
 
 import { Id, IMorpho, MarketParams } from "../../../lib/metamorpho/lib/morpho-blue/src/interfaces/IMorpho.sol";
@@ -491,6 +492,8 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         uint256 sUsdsTotalAssets = eth_susds.totalAssets();
         uint256 spUsdcPauUsdcValue = eth_susdc.convertToAssets(eth_susdc.balanceOf(eth_spUSDCPAU_almProxy));
 
+        RecordedLogs.init();
+
         _executeAllPayloadsAndBridges();
 
         _warpToForkBlock(ChainIdUtils.Ethereum());
@@ -525,6 +528,17 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         // The temporary grants are revoked.
         assertEq(eth_legacy_controller.hasRole(eth_legacy_controller.RELAYER(), Ethereum.SPARK_PROXY), false);
         assertEq(eth_legacy_almProxy.hasRole(eth_legacy_almProxy.CONTROLLER(),  Ethereum.SPARK_PROXY), false);
+
+        VmSafe.Log[] memory controllerLogs = _getRecordedRoleLogs(Ethereum.ALM_CONTROLLER);
+        VmSafe.Log[] memory almProxyLogs   = _getRecordedRoleLogs(Ethereum.ALM_PROXY);
+
+        assertEq(controllerLogs.length, 2);
+        assertEq(almProxyLogs.length,   2);
+
+        _assertRoleLog(controllerLogs[0], Ethereum.ALM_CONTROLLER, IAccessControl.RoleGranted.selector, eth_legacy_controller.RELAYER(),  Ethereum.SPARK_PROXY, Ethereum.SPARK_PROXY);
+        _assertRoleLog(controllerLogs[1], Ethereum.ALM_CONTROLLER, IAccessControl.RoleRevoked.selector, eth_legacy_controller.RELAYER(),  Ethereum.SPARK_PROXY, Ethereum.SPARK_PROXY);
+        _assertRoleLog(almProxyLogs[0],   Ethereum.ALM_PROXY,      IAccessControl.RoleGranted.selector, eth_legacy_almProxy.CONTROLLER(), Ethereum.SPARK_PROXY, Ethereum.SPARK_PROXY);
+        _assertRoleLog(almProxyLogs[1],   Ethereum.ALM_PROXY,      IAccessControl.RoleRevoked.selector, eth_legacy_almProxy.CONTROLLER(), Ethereum.SPARK_PROXY, Ethereum.SPARK_PROXY);
     }
 
     function test_ETHEREUM_spUsdcPau_susdcWithdrawAndDeposit() external onChain(ChainIdUtils.Ethereum()) {
@@ -2080,6 +2094,48 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertGe(IMorpho(morpho).market(Id.wrap(marketId)).totalSupplyAssets, 1e6);
         assertGe(IMorpho(morpho).market(Id.wrap(marketId)).totalBorrowAssets, 0.9e6);
+    }
+
+    function _getRecordedRoleLogs(address emitter) internal returns (VmSafe.Log[] memory roleLogs) {
+        VmSafe.Log[] memory logs = RecordedLogs.getLogs();
+
+        uint256 count;
+
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (_isRoleLog(logs[i], emitter)) count++;
+        }
+
+        roleLogs = new VmSafe.Log[](count);
+
+        count = 0;
+
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (_isRoleLog(logs[i], emitter)) roleLogs[count++] = logs[i];
+        }
+    }
+
+    function _isRoleLog(VmSafe.Log memory log, address emitter) internal pure returns (bool) {
+        return log.emitter == emitter && (
+            log.topics[0] == IAccessControl.RoleGranted.selector ||
+            log.topics[0] == IAccessControl.RoleRevoked.selector
+        );
+    }
+
+    function _assertRoleLog(
+        VmSafe.Log memory log,
+        address           emitter,
+        bytes32           selector,
+        bytes32           role,
+        address           account,
+        address           sender
+    ) internal pure {
+        assertEq(log.emitter,       emitter);
+        assertEq(log.topics.length, 4);
+        assertEq(log.topics[0],     selector);
+        assertEq(log.topics[1],     role);
+        assertEq(log.topics[2],     _toBytes32(account));
+        assertEq(log.topics[3],     _toBytes32(sender));
+        assertEq(log.data.length,   0);
     }
 
     function _assertRoleEvent(VmSafe.EthGetLogs memory log, address account, bool isSet) internal pure {

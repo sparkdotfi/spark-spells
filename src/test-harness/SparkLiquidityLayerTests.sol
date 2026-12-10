@@ -2797,7 +2797,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
         IERC20 usdc = IERC20(Ethereum.USDC);
 
-        SLLPAUContext memory ctx = _getSLLPAUContext(domainId, isPostExecution);
+        SLLPAUContext memory ctx = _getSLLPAUContext(domainId);
 
         address domainAlmProxy = IPAUControllerLike(controller).proxy();
 
@@ -3649,7 +3649,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
 
             // Circle paused CCTP V1 on 2026-12-01, so USDC only returns to Ethereum through the Diamond PAUs' CCTP V2
             // route; the legacy controllers' V1 route can no longer send.
-            address pauController = _getSLLPAUContext(domainChainId, isPostExecution).controller;
+            address pauController = _getSLLPAUContext(domainChainId).controller;
 
             _bridgeUSDCToMainnet_pau(1_000_000e6, domainChainId, pauController, isPostExecution);
 
@@ -4648,13 +4648,7 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     }
 
     function _getSLLPAUContext(uint256 chainId) internal view returns (SLLPAUContext memory ctx) {
-        return _getSLLPAUContext(chainId, false);
-    }
-
-    function _getSLLPAUContext(uint256 chainId, bool /* isPostExecution */) internal view returns (SLLPAUContext memory ctx) {
         if (chainId == ChainIdUtils.ArbitrumOne()) {
-            // The December 3, 2026 spell made the Spark Planner Administered Agent the only actor on the PAU Administered
-            // Agent; the Planner hot wallet is the actor on the Spark Planner Administered Agent.
             return SLLPAUContext({
                 controller        : Arbitrum.PAU_CONTROLLER,
                 administeredAgent : Arbitrum.PAU_ADMINISTERED_AGENT,
