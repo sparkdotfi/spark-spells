@@ -1619,7 +1619,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     }
 
     function test_XLAYER_usdt0VaultRoleEvents() external onChain(ChainIdUtils.XLayer()) {
-        VmSafe.EthGetLogs[] memory allocatorLogs = _getUsdt0VaultDeploymentLogs(IMorphoVaultV2Like.SetIsAllocator.selector);
+        VmSafe.EthGetLogs[] memory allocatorLogs = _getUsdt0VaultLogs(IMorphoVaultV2Like.SetIsAllocator.selector);
 
         assertEq(allocatorLogs.length, 5);
 
@@ -1629,14 +1629,14 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         _assertRoleEvent(allocatorLogs[3], VAULT_DEPLOYER,                  true);
         _assertRoleEvent(allocatorLogs[4], VAULT_DEPLOYER,                  false);
 
-        VmSafe.EthGetLogs[] memory sentinelLogs = _getUsdt0VaultDeploymentLogs(IMorphoVaultV2Like.SetIsSentinel.selector);
+        VmSafe.EthGetLogs[] memory sentinelLogs = _getUsdt0VaultLogs(IMorphoVaultV2Like.SetIsSentinel.selector);
 
         assertEq(sentinelLogs.length, 2);
 
         _assertRoleEvent(sentinelLogs[0], SOTER_SENTINEL,                  true);
         _assertRoleEvent(sentinelLogs[1], XLayer.MORPHO_SENTINEL_MULTISIG, true);
 
-        VmSafe.EthGetLogs[] memory transferLogs = _getUsdt0VaultDeploymentLogs(IMorphoVaultV2Like.Transfer.selector);
+        VmSafe.EthGetLogs[] memory transferLogs = _getUsdt0VaultLogs(IMorphoVaultV2Like.Transfer.selector);
 
         assertEq(transferLogs.length, 1);
 
@@ -1881,6 +1881,13 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         _runSpUsdtPauE2E();
     }
 
+    // The flow needs this spell's allocator, roles and limits (Item 1), so the payloads execute first.
+    function test_E2E_spUsdcPau_ethereumXLayerFullFlow() external override {
+        _executeAllPayloadsAndBridges();
+
+        _runSpUsdcPauE2E();
+    }
+
     /**********************************************************************************************/
     /*** Helpers                                                                                ***/
     /**********************************************************************************************/
@@ -1955,18 +1962,9 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(abi.decode(log.data, (bool)),             isSet);
     }
 
-    // The vault was deployed and configured between X Layer blocks 77,383,577 and 77,383,755.
-    function _getUsdt0VaultDeploymentLogs(bytes32 topic0) internal returns (VmSafe.EthGetLogs[] memory logs) {
-        bytes32[] memory topics = new bytes32[](1);
-        topics[0] = topic0;
-
-        VmSafe.EthGetLogs[] memory first  = vm.eth_getLogs(77_383_577, 77_383_676, SPARK_BLUE_CHIP_USDT0_VAULT, topics);
-        VmSafe.EthGetLogs[] memory second = vm.eth_getLogs(77_383_677, 77_383_755, SPARK_BLUE_CHIP_USDT0_VAULT, topics);
-
-        logs = new VmSafe.EthGetLogs[](first.length + second.length);
-
-        for (uint256 i = 0; i < first.length;  ++i) logs[i]                = first[i];
-        for (uint256 i = 0; i < second.length; ++i) logs[first.length + i] = second[i];
+    // The vault was deployed at X Layer block 77,383,577, its whole history up to the fork block is read.
+    function _getUsdt0VaultLogs(bytes32 topic0) internal returns (VmSafe.EthGetLogs[] memory logs) {
+        return _getXLayerEvents(SPARK_BLUE_CHIP_USDT0_VAULT, topic0, 77_383_577);
     }
 
     function _adapterSupplyShares(bytes32 marketId) internal view returns (uint256) {

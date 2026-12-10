@@ -36,6 +36,7 @@ jobs:
           GOERLI_RPC_URL: ${{secrets.GOERLI_RPC_URL}}
           UNICHAIN_RPC_URL: ${{secrets.UNICHAIN_RPC_URL}}
           RH_RPC_URL: ${{secrets.RH_RPC_URL}}
+          XLAYER_RPC_URL: ${{ secrets.XLAYER_RPC_URL || 'https://rpc.xlayer.tech' }}
           ETHERSCAN_API_KEY: ${{secrets.ETHERSCAN_API_KEY}}
         run: |
           forge test -vvv
