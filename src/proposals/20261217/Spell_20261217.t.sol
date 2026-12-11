@@ -4,6 +4,7 @@ pragma solidity ^0.8.34;
 import { VmSafe } from "../../../lib/forge-std/src/Vm.sol";
 
 import { IERC20 }                   from "../../../lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
+import { IERC20Metadata }           from "../../../lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import { IERC4626 }                 from "../../../lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol";
 import { IAccessControl }           from "../../../lib/openzeppelin-contracts/contracts/access/IAccessControl.sol";
 import { IAccessControlEnumerable } from "../../../lib/openzeppelin-contracts/contracts/access/extensions/IAccessControlEnumerable.sol";
@@ -171,6 +172,41 @@ interface ISafeLike {
 
 }
 
+interface IMorphoChainlinkOracleV2Like {
+
+    function BASE_FEED_1() external view returns (address);
+
+    function BASE_FEED_2() external view returns (address);
+
+    function BASE_VAULT() external view returns (address);
+
+    function BASE_VAULT_CONVERSION_SAMPLE() external view returns (uint256);
+
+    function QUOTE_FEED_1() external view returns (address);
+
+    function QUOTE_FEED_2() external view returns (address);
+
+    function QUOTE_VAULT() external view returns (address);
+
+    function QUOTE_VAULT_CONVERSION_SAMPLE() external view returns (uint256);
+
+    function SCALE_FACTOR() external view returns (uint256);
+
+    function price() external view returns (uint256);
+
+}
+
+interface IChainlinkFeedLike {
+
+    function decimals() external view returns (uint8);
+
+    function latestRoundData()
+        external
+        view
+        returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound);
+
+}
+
 interface ISparkVaultLike is ISparkVaultV2Like {
 
     function assetsOutstanding() external view returns (uint256);
@@ -211,6 +247,13 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     address internal constant CBBTC_PYUSD_ORACLE = 0xA6D6950c9F177F1De7f7757FB33539e3Ec60182a;
     address internal constant WEETH_PYUSD_ORACLE = 0xa3A7A3ceFee206f9d7Fe00eC3C83324ED4228411;
 
+    address internal constant CHAINLINK_BTC_USD_FEED     = 0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c;
+    address internal constant CHAINLINK_ETH_USD_FEED     = 0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419;
+    address internal constant CHAINLINK_ETH_USD_SVR_FEED = 0xc0053f3FBcCD593758258334Dfce24C2A9A673aD;
+    address internal constant CHAINLINK_WBTC_BTC_FEED    = 0xfdFD9C85aD200c506Cf9e21F1FD8dd01932FBB23;
+    address internal constant WEETH_ETH_RATE_FEED        = 0x4270E1817576bbA4b640466bE79A408Ef128F828;  // weETH.getRate(), 18 decimals
+    address internal constant DUMMY_12_DECIMALS_FEED     = 0xc3866d726C204C0836E0677A31973c649888973D;  // Returns 1e12, rescales the weETH price
+
     bytes32 internal constant WETH_PYUSD_MARKET_ID  = 0x1669f02dddb7b2e6f765c86bd4510c5d7ad24a9f9411c6c025ea7d69f38512e7;
     bytes32 internal constant WBTC_PYUSD_MARKET_ID  = 0x83b08b4d9c65bb4fc436e404a97a0597258967f916be46f3035cb803abc64de6;
     bytes32 internal constant CBBTC_PYUSD_MARKET_ID = 0xb9c683303636f1907455ac7c10358ac95b1b61df2d2f972545bed0b9d02d8fdc;
@@ -221,6 +264,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     address internal constant SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER = 0x33aF3a1E36bf22a27A7DE3e813CbA32f365dc958;
 
     address internal constant XLAYER_MORPHO_CHAINLINK_ORACLE_FACTORY = 0x625Eb26d759ef8077202d4a5A63098B4B28616Db;
+    address internal constant XLAYER_CHAINLINK_BTC_USD_FEED          = 0x4D6f6488a2B3a5f7b088f276887f608a1e9805c4;
 
     bytes32 internal constant SPUSDT_USDT0_MARKET_ID = 0x8d9b690e98a389a8bc8c1431bab41083c12224e2a1458e971b65d8dafcdb36bc;
     bytes32 internal constant SPUSDC_USDT0_MARKET_ID = 0xe481ffc1fde0074cc2a601bd69ab2561b3e76056294d0e5cb2fb1216f605e9f5;
@@ -1152,22 +1196,31 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(vault.maxRate(), 2e18 / uint256(365 days));  // 200% APR cap
         assertEq(vault.maxRate(), 63_419_583_967);
 
-        IMorphoOracleFactoryLike oracleFactory = IMorphoOracleFactoryLike(MORPHO_CHAINLINK_ORACLE_FACTORY);
-
-        assertEq(oracleFactory.isMorphoChainlinkOracleV2(WETH_PYUSD_ORACLE),  true);
-        assertEq(oracleFactory.isMorphoChainlinkOracleV2(WBTC_PYUSD_ORACLE),  true);
-        assertEq(oracleFactory.isMorphoChainlinkOracleV2(CBBTC_PYUSD_ORACLE), true);
-        assertEq(oracleFactory.isMorphoChainlinkOracleV2(WEETH_PYUSD_ORACLE), true);
-
         MarketParams memory wethMarket  = _pyusdMarket(Ethereum.WETH,  WETH_PYUSD_ORACLE,  0.86e18);
         MarketParams memory wbtcMarket  = _pyusdMarket(Ethereum.WBTC,  WBTC_PYUSD_ORACLE,  0.86e18);
         MarketParams memory cbbtcMarket = _pyusdMarket(Ethereum.CBBTC, CBBTC_PYUSD_ORACLE, 0.86e18);
         MarketParams memory weethMarket = _pyusdMarket(Ethereum.WEETH, WEETH_PYUSD_ORACLE, 0.77e18);
 
-        assertEq(Id.unwrap(MarketParamsLib.id(wethMarket)),  WETH_PYUSD_MARKET_ID);
-        assertEq(Id.unwrap(MarketParamsLib.id(wbtcMarket)),  WBTC_PYUSD_MARKET_ID);
-        assertEq(Id.unwrap(MarketParamsLib.id(cbbtcMarket)), CBBTC_PYUSD_MARKET_ID);
-        assertEq(Id.unwrap(MarketParamsLib.id(weethMarket)), WEETH_PYUSD_MARKET_ID);
+        // The three markets created by the deployment are seeded: 1 PYUSD supplied for 0xdEaD, 0.9 PYUSD borrowed. No
+        // oracle has a PYUSD feed, so PYUSD is priced at a fixed 1:1 with USD.
+        _assertPyusdMarket(WETH_PYUSD_MARKET_ID,  wethMarket,  CHAINLINK_ETH_USD_FEED,  address(0),                 address(0),             1e12);
+        _assertPyusdMarket(WBTC_PYUSD_MARKET_ID,  wbtcMarket,  CHAINLINK_WBTC_BTC_FEED, CHAINLINK_BTC_USD_FEED,     address(0),             1e12);
+        _assertPyusdMarket(WEETH_PYUSD_MARKET_ID, weethMarket, WEETH_ETH_RATE_FEED,     CHAINLINK_ETH_USD_SVR_FEED, DUMMY_12_DECIMALS_FEED, 1e12);
+
+        // The cbBTC market existed before the deployment, so it is not seeded by it.
+        _assertMorphoMarket(MORPHO_CHAINLINK_ORACLE_FACTORY, CBBTC_PYUSD_MARKET_ID, cbbtcMarket, address(0), 1, CHAINLINK_BTC_USD_FEED, address(0), address(0));
+
+        MarketParams memory params = IMorpho(Ethereum.MORPHO).idToMarketParams(Id.wrap(CBBTC_PYUSD_MARKET_ID));
+
+        assertEq(params.loanToken,       cbbtcMarket.loanToken);
+        assertEq(params.collateralToken, cbbtcMarket.collateralToken);
+        assertEq(params.oracle,          cbbtcMarket.oracle);
+        assertEq(params.irm,             cbbtcMarket.irm);
+        assertEq(params.lltv,            cbbtcMarket.lltv);
+
+        assertGe(IMorpho(Ethereum.MORPHO).position(Id.wrap(CBBTC_PYUSD_MARKET_ID), address(0xdead)).supplyShares, 1e12);
+        assertGe(IMorpho(Ethereum.MORPHO).market(Id.wrap(CBBTC_PYUSD_MARKET_ID)).totalSupplyAssets,               1e6);
+        assertGe(IMorpho(Ethereum.MORPHO).market(Id.wrap(CBBTC_PYUSD_MARKET_ID)).totalBorrowAssets,               0.9e6);
 
         bytes32 adapterId = keccak256(abi.encode("this", SENTORA_PYUSD_VAULT_ADAPTER));
 
@@ -1183,24 +1236,6 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(IERC20(address(vault)).balanceOf(address(0xdead)), 1e18);
 
         assertGe(vault.totalAssets(), 1e6);
-
-        // The three markets created by the deployment are seeded: 1 PYUSD supplied for 0xdEaD, 0.9 PYUSD borrowed.
-        _assertMorphoMarketSeed(Ethereum.MORPHO, WETH_PYUSD_MARKET_ID,  wethMarket);
-        _assertMorphoMarketSeed(Ethereum.MORPHO, WBTC_PYUSD_MARKET_ID,  wbtcMarket);
-        _assertMorphoMarketSeed(Ethereum.MORPHO, WEETH_PYUSD_MARKET_ID, weethMarket);
-
-        // The cbBTC market existed before the deployment.
-        MarketParams memory params = IMorpho(Ethereum.MORPHO).idToMarketParams(Id.wrap(CBBTC_PYUSD_MARKET_ID));
-
-        assertEq(params.loanToken,       cbbtcMarket.loanToken);
-        assertEq(params.collateralToken, cbbtcMarket.collateralToken);
-        assertEq(params.oracle,          cbbtcMarket.oracle);
-        assertEq(params.irm,             cbbtcMarket.irm);
-        assertEq(params.lltv,            cbbtcMarket.lltv);
-
-        assertGe(IMorpho(Ethereum.MORPHO).position(Id.wrap(CBBTC_PYUSD_MARKET_ID), address(0xdead)).supplyShares, 1e12);
-        assertGe(IMorpho(Ethereum.MORPHO).market(Id.wrap(CBBTC_PYUSD_MARKET_ID)).totalSupplyAssets,               1e6);
-        assertGe(IMorpho(Ethereum.MORPHO).market(Id.wrap(CBBTC_PYUSD_MARKET_ID)).totalBorrowAssets,               0.9e6);
     }
 
     function test_ETHEREUM_sentoraPyusdVaultAdapterConfig() external onChain(ChainIdUtils.Ethereum()) {
@@ -1685,19 +1720,17 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(vault.maxRate(), 2e18 / uint256(365 days));  // 200% APR cap
         assertEq(vault.maxRate(), 63_419_583_967);
 
-        IMorphoOracleFactoryLike oracleFactory = IMorphoOracleFactoryLike(XLAYER_MORPHO_CHAINLINK_ORACLE_FACTORY);
-
-        assertEq(oracleFactory.isMorphoChainlinkOracleV2(XLayer.MORPHO_SPUSDT_USDT0_ORACLE), true);
-        assertEq(oracleFactory.isMorphoChainlinkOracleV2(XLayer.MORPHO_SPUSDC_USDC_ORACLE), true);
-        assertEq(oracleFactory.isMorphoChainlinkOracleV2(XLayer.MORPHO_XBTC_USDC_ORACLE),   true);
-
         MarketParams memory spUsdtMarket = _usdt0Market(XLayer.SPARK_VAULT_V2_SPUSDT, XLayer.MORPHO_SPUSDT_USDT0_ORACLE, 0.965e18);
         MarketParams memory spUsdcMarket = _usdt0Market(XLayer.SPARK_VAULT_V2_SPUSDC, XLayer.MORPHO_SPUSDC_USDC_ORACLE,  0.965e18);
         MarketParams memory xbtcMarket   = _usdt0Market(XLayer.XBTC,                  XLayer.MORPHO_XBTC_USDC_ORACLE,    0.86e18);
 
-        assertEq(Id.unwrap(MarketParamsLib.id(spUsdtMarket)), SPUSDT_USDT0_MARKET_ID);
-        assertEq(Id.unwrap(MarketParamsLib.id(spUsdcMarket)), SPUSDC_USDT0_MARKET_ID);
-        assertEq(Id.unwrap(MarketParamsLib.id(xbtcMarket)),   XBTC_USDT0_MARKET_ID);
+        // All three markets are seeded: 1 USDT0 supplied for 0xdEaD, 0.9 USDT0 borrowed (90% utilization). A third
+        // party supplied 100 USDT0 to the spUSDC and spUSDT markets on December 9, 2026 (X Layer blocks 78,060,779 and
+        // 78,060,806), on top of the seed. spUSDT and spUSDC are priced at the vault's convertToAssets, with USDC taken
+        // as equal to USDT0; xBTC at Chainlink BTC/USD, with xBTC taken as BTC and USDT0 as USD.
+        _assertUsdt0Market(SPUSDT_USDT0_MARKET_ID, spUsdtMarket, XLayer.SPARK_VAULT_V2_SPUSDT, 1e18, address(0),                    100_922_759_783_927);
+        _assertUsdt0Market(SPUSDC_USDT0_MARKET_ID, spUsdcMarket, XLayer.SPARK_VAULT_V2_SPUSDC, 1e8,  address(0),                    100_922_759_783_927);
+        _assertUsdt0Market(XBTC_USDT0_MARKET_ID,   xbtcMarket,   address(0),                   1,    XLAYER_CHAINLINK_BTC_USD_FEED, 1e12);
 
         bytes32 adapterId = keccak256(abi.encode("this", SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER));
 
@@ -1712,13 +1745,6 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(IERC20(address(vault)).balanceOf(address(0xdead)), 1e18);
 
         assertGe(vault.totalAssets(), 1e6);
-
-        // All three markets are seeded: 1 USDT0 supplied for 0xdEaD, 0.9 USDT0 borrowed (90% utilization). A third
-        // party supplied 100 USDT0 to the spUSDC and spUSDT markets on December 9, 2026 (X Layer blocks 78,060,779 and
-        // 78,060,806), on top of the seed.
-        _assertMorphoMarketSeed(XLayer.MORPHO, SPUSDT_USDT0_MARKET_ID, spUsdtMarket, 100_922_759_783_927);
-        _assertMorphoMarketSeed(XLayer.MORPHO, SPUSDC_USDT0_MARKET_ID, spUsdcMarket, 100_922_759_783_927);
-        _assertMorphoMarketSeed(XLayer.MORPHO, XBTC_USDT0_MARKET_ID,   xbtcMarket,   1e12);
     }
 
     function test_XLAYER_usdt0VaultAdapterConfig() external onChain(ChainIdUtils.XLayer()) {
@@ -2590,8 +2616,89 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         assertEq(caps.relativeCap(marketId),     1e18);
     }
 
-    function _assertMorphoMarketSeed(address morpho, bytes32 marketId, MarketParams memory expectedParams) internal view {
-        _assertMorphoMarketSeed(morpho, marketId, expectedParams, 1e12);
+    function _assertUsdt0Market(
+        bytes32             marketId,
+        MarketParams memory market,
+        address             baseVault,
+        uint256             baseVaultConversionSample,
+        address             baseFeed,
+        uint256             expectedTotalSupplyShares
+    ) internal view {
+        _assertMorphoMarket(XLAYER_MORPHO_CHAINLINK_ORACLE_FACTORY, marketId, market, baseVault, baseVaultConversionSample, baseFeed, address(0), address(0));
+
+        _assertMorphoMarketSeed(XLayer.MORPHO, marketId, market, expectedTotalSupplyShares);
+    }
+
+    function _assertPyusdMarket(
+        bytes32             marketId,
+        MarketParams memory market,
+        address             baseFeed1,
+        address             baseFeed2,
+        address             quoteFeed1,
+        uint256             expectedTotalSupplyShares
+    ) internal view {
+        _assertMorphoMarket(MORPHO_CHAINLINK_ORACLE_FACTORY, marketId, market, address(0), 1, baseFeed1, baseFeed2, quoteFeed1);
+
+        _assertMorphoMarketSeed(Ethereum.MORPHO, marketId, market, expectedTotalSupplyShares);
+    }
+
+    function _assertMorphoMarket(
+        address             oracleFactory,
+        bytes32             marketId,
+        MarketParams memory market,
+        address             baseVault,
+        uint256             baseVaultConversionSample,
+        address             baseFeed1,
+        address             baseFeed2,
+        address             quoteFeed1
+    ) internal view {
+        IMorphoChainlinkOracleV2Like oracle = IMorphoChainlinkOracleV2Like(market.oracle);
+
+        assertEq(Id.unwrap(MarketParamsLib.id(market)), marketId);
+
+        assertEq(IMorphoOracleFactoryLike(oracleFactory).isMorphoChainlinkOracleV2(address(oracle)), true);
+
+        assertEq(oracle.BASE_VAULT(),                    baseVault);
+        assertEq(oracle.BASE_VAULT_CONVERSION_SAMPLE(),  baseVaultConversionSample);
+        assertEq(oracle.BASE_FEED_1(),                   baseFeed1);
+        assertEq(oracle.BASE_FEED_2(),                   baseFeed2);
+        assertEq(oracle.QUOTE_VAULT(),                   address(0));
+        assertEq(oracle.QUOTE_VAULT_CONVERSION_SAMPLE(), 1);
+        assertEq(oracle.QUOTE_FEED_1(),                  quoteFeed1);
+        assertEq(oracle.QUOTE_FEED_2(),                  address(0));
+
+        if (baseVault != address(0)) assertEq(market.collateralToken, baseVault);
+
+        // SCALE_FACTOR = 10 ** (36 + loan decimals + quote feed decimals - collateral decimals - base feed decimals)
+        //                / base vault sample.
+        uint256 scaleFactor = 10 ** (
+            36
+            + IERC20Metadata(market.loanToken).decimals()
+            + _feedDecimals(quoteFeed1)
+            - IERC20Metadata(market.collateralToken).decimals()
+            - _feedDecimals(baseFeed1)
+            - _feedDecimals(baseFeed2)
+        ) / baseVaultConversionSample;
+
+        uint256 baseVaultAssets = baseVault == address(0) ? 1 : IERC4626(baseVault).convertToAssets(baseVaultConversionSample);
+
+        assertEq(oracle.SCALE_FACTOR(), scaleFactor);
+        assertEq(oracle.price(),        scaleFactor * baseVaultAssets * _feedAnswer(baseFeed1) * _feedAnswer(baseFeed2) / _feedAnswer(quoteFeed1));
+    }
+
+    // As ChainlinkDataFeedLib in MorphoChainlinkOracleV2: an unset feed counts as 1 with 0 decimals.
+    function _feedAnswer(address feed) internal view returns (uint256) {
+        if (feed == address(0)) return 1;
+
+        ( , int256 answer, , , ) = IChainlinkFeedLike(feed).latestRoundData();
+
+        assertGt(answer, 0);
+
+        return uint256(answer);
+    }
+
+    function _feedDecimals(address feed) internal view returns (uint256) {
+        return feed == address(0) ? 0 : IChainlinkFeedLike(feed).decimals();
     }
 
     function _assertMorphoMarketSeed(
