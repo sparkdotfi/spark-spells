@@ -74,7 +74,7 @@ abstract contract SparkPayloadEthereum is AaveV3PayloadBase(SparkLend.CONFIG_ENG
                 l1CrossDomain: ArbitrumForwarder.L1_CROSS_DOMAIN_ARBITRUM_ONE,
                 target:        Arbitrum.SPARK_RECEIVER,
                 message:       _encodePayloadQueue(PAYLOAD_ARBITRUM),
-                gasLimit:      1_000_000,
+                gasLimit:      3_000_000,
                 maxFeePerGas:  50e9,
                 baseFee:       block.basefee
             });
@@ -84,14 +84,14 @@ abstract contract SparkPayloadEthereum is AaveV3PayloadBase(SparkLend.CONFIG_ENG
                 l1CrossDomain: OptimismForwarder.L1_CROSS_DOMAIN_BASE,
                 target:        Base.SPARK_RECEIVER,
                 message:       _encodePayloadQueue(PAYLOAD_BASE),
-                gasLimit:      1_000_000
+                gasLimit:      3_000_000
             });
         }
         if (PAYLOAD_GNOSIS != address(0)) {
             AMBForwarder.sendMessageEthereumToGnosisChain({
                 target:   Gnosis.AMB_EXECUTOR,
                 message:  _encodePayloadQueue(PAYLOAD_GNOSIS),
-                gasLimit: 1_000_000
+                gasLimit: 3_000_000
             });
         }
         if (PAYLOAD_OPTIMISM != address(0)) {
@@ -99,7 +99,7 @@ abstract contract SparkPayloadEthereum is AaveV3PayloadBase(SparkLend.CONFIG_ENG
                 l1CrossDomain: OptimismForwarder.L1_CROSS_DOMAIN_OPTIMISM,
                 target:        Optimism.SPARK_RECEIVER,
                 message:       _encodePayloadQueue(PAYLOAD_OPTIMISM),
-                gasLimit:      1_000_000
+                gasLimit:      3_000_000
             });
         }
         if (PAYLOAD_UNICHAIN != address(0)) {
@@ -107,11 +107,11 @@ abstract contract SparkPayloadEthereum is AaveV3PayloadBase(SparkLend.CONFIG_ENG
                 l1CrossDomain: OptimismForwarder.L1_CROSS_DOMAIN_UNICHAIN,
                 target:        Unichain.SPARK_RECEIVER,
                 message:       _encodePayloadQueue(PAYLOAD_UNICHAIN),
-                gasLimit:      1_000_000
+                gasLimit:      3_000_000
             });
         }
         if (PAYLOAD_AVALANCHE != address(0)) {
-            bytes memory options = OptionsBuilder.newOptions().addExecutorLzReceiveOption(500_000, 0);
+            bytes memory options = OptionsBuilder.newOptions().addExecutorLzReceiveOption(3_000_000, 0);
 
             LZForwarder.sendMessage({
                 _dstEid:        LZForwarder.ENDPOINT_ID_AVALANCHE,
@@ -128,7 +128,7 @@ abstract contract SparkPayloadEthereum is AaveV3PayloadBase(SparkLend.CONFIG_ENG
                 l1CrossDomain: ArbitrumForwarder.L1_CROSS_DOMAIN_ROBINHOOD_CHAIN,
                 target:        Robinhood.SPARK_RECEIVER,
                 message:       _encodePayloadQueue(PAYLOAD_ROBINHOOD),
-                gasLimit:      1_000_000,
+                gasLimit:      3_000_000,
                 maxFeePerGas:  50e9,
                 baseFee:       block.basefee
             });
@@ -138,7 +138,7 @@ abstract contract SparkPayloadEthereum is AaveV3PayloadBase(SparkLend.CONFIG_ENG
                 l1CrossDomain: OptimismForwarder.L1_CROSS_DOMAIN_XLAYER,
                 target:        XLayer.SPARK_RECEIVER,
                 message:       _encodePayloadQueue(PAYLOAD_XLAYER),
-                gasLimit:      1_000_000
+                gasLimit:      3_000_000
             });
         }
 
