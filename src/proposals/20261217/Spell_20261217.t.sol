@@ -8,6 +8,7 @@ import { IERC20Metadata }           from "../../../lib/openzeppelin-contracts/co
 import { IERC4626 }                 from "../../../lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol";
 import { IAccessControl }           from "../../../lib/openzeppelin-contracts/contracts/access/IAccessControl.sol";
 import { IAccessControlEnumerable } from "../../../lib/openzeppelin-contracts/contracts/access/extensions/IAccessControlEnumerable.sol";
+import { SafeERC20 }                from "../../../lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol";
 
 import { Id, IMorpho, MarketParams } from "../../../lib/metamorpho/lib/morpho-blue/src/interfaces/IMorpho.sol";
 import { MarketParamsLib }           from "../../../lib/metamorpho/lib/morpho-blue/src/libraries/MarketParamsLib.sol";
@@ -29,14 +30,24 @@ import { ITransferAssetFacet }      from "../../../lib/diamond-pau/src/facets/tr
 
 import { Arbitrum } from "../../../lib/spark-address-registry/src/Arbitrum.sol";
 import { Base }     from "../../../lib/spark-address-registry/src/Base.sol";
-import { Ethereum } from "../../../lib/spark-address-registry/src/Ethereum.sol";
-import { XLayer }   from "../../../lib/spark-address-registry/src/XLayer.sol";
+import { Ethereum }  from "../../../lib/spark-address-registry/src/Ethereum.sol";
+import { SparkLend } from "../../../lib/spark-address-registry/src/SparkLend.sol";
+import { XLayer }    from "../../../lib/spark-address-registry/src/XLayer.sol";
 
 import { IALMProxy }         from "../../../lib/spark-alm-controller/src/interfaces/IALMProxy.sol";
 import { IRateLimits }       from "../../../lib/spark-alm-controller/src/interfaces/IRateLimits.sol";
 import { ForeignController } from "../../../lib/spark-alm-controller/src/ForeignController.sol";
 import { MainnetController } from "../../../lib/spark-alm-controller/src/MainnetController.sol";
 import { RateLimitHelpers }  from "../../../lib/spark-alm-controller/src/RateLimitHelpers.sol";
+import { UniswapV4Lib }      from "../../../lib/spark-alm-controller/src/libraries/UniswapV4Lib.sol";
+
+import { Currency } from "../../../lib/spark-alm-controller/lib/uniswap-v4-core/src/types/Currency.sol";
+import { PoolKey }  from "../../../lib/spark-alm-controller/lib/uniswap-v4-core/src/types/PoolKey.sol";
+
+import { ICapAutomator } from "../../../lib/sparklend-cap-automator/src/interfaces/ICapAutomator.sol";
+
+import { IPool }     from "../../../lib/sparklend-v1-core/contracts/interfaces/IPool.sol";
+import { DataTypes } from "../../../lib/sparklend-v1-core/contracts/protocol/libraries/types/DataTypes.sol";
 
 import { ReserveConfiguration } from "../../../lib/sparklend-v1-core/contracts/protocol/libraries/configuration/ReserveConfiguration.sol";
 
@@ -61,6 +72,7 @@ import {
     IMorphoOracleFactoryLike,
     IMorphoVaultV2FactoryLike,
     IMorphoVaultV2Like,
+    IPositionManagerLike,
     ISparkVaultV2Like,
     IStarGuardLike
 } from "../../interfaces/Interfaces.sol";
@@ -151,6 +163,12 @@ interface IOFTLike {
 
 }
 
+interface IScaledBalanceTokenLike {
+
+    function scaledTotalSupply() external view returns (uint256);
+
+}
+
 interface ITokenMessengerLike {
 
     function localMinter() external view returns (address);
@@ -224,7 +242,8 @@ interface ISpUsdcPauControllerLike is
 
 contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
-    using DomainHelpers for Domain;
+    using DomainHelpers        for Domain;
+    using ReserveConfiguration for DataTypes.ReserveConfigurationMap;
 
     bytes32 internal constant ALLOCATOR_ROLE     = keccak256("ALLOCATOR_ROLE");
     bytes32 internal constant DEFAULT_ADMIN_ROLE = 0x00;
@@ -270,6 +289,21 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     bytes32 internal constant SPUSDT_USDT0_MARKET_ID = 0x8d9b690e98a389a8bc8c1431bab41083c12224e2a1458e971b65d8dafcdb36bc;
     bytes32 internal constant SPUSDC_USDT0_MARKET_ID = 0xe481ffc1fde0074cc2a601bd69ab2561b3e76056294d0e5cb2fb1216f605e9f5;
     bytes32 internal constant XBTC_USDT0_MARKET_ID   = 0xb9dc215487c1f2fe00195a520de018d6d66e5c65475edbc081a043bca944110a;
+
+    struct FullE2EUniswapV4Vars {
+        address asset0;
+        address asset1;
+        int24   tickLower;
+        int24   tickUpper;
+        uint128 liquidity;
+        uint256 amount0;
+        uint256 amount1;
+        uint256 balance0;
+        uint256 balance1;
+        uint256 tokenId;
+        uint256 positionValue;
+        uint256 withdrawn;
+    }
 
     mapping(uint256 chainId => uint256 timestamp) internal forkTimestamp;
 
@@ -2610,6 +2644,1156 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy),  48.873837e6);  // 32.179763e6 sUSDC yield above the spUSDC VSR + 16.694074e6 not bridged
         assertEq(eth_susdc.balanceOf(eth_spUSDCPAU_almProxy), 195_521_778.049615872961396011e18);
+    }
+
+    /**********************************************************************************************/
+    /*** E2E - every path changed by the spell, exercised at the new values                     ***/
+    /**********************************************************************************************/
+
+    // One flow across Ethereum, Arbitrum, Base and X Layer that moves funds through every path the spell changes, at
+    // the new limit where there is one and above the old limit where the new one is unlimited. Balances are asserted
+    // against the pre-step state so the test does not depend on the fork block.
+    //
+    //   Phase 1  Execution: spUSDC backing (1.6), legacy keys closed (1.5), reserves claim (8), grants (9), SPK burn (10)
+    //   Phase 2  SparkLend cap automator (7)
+    //   Phase 3  Sentora x Spark PYUSD vault (6)
+    //   Phase 4  Uniswap v4 withdrawals above the old limit (4.1)
+    //   Phase 5  Ethereum -> Arbitrum CCTP (4.1), Arbitrum PSM3 and CCTP V2 to Ethereum (4)
+    //   Phase 6  Base PSM3 and CCTP V2 to Ethereum (4, 5)
+    //   Phase 7  spUSDT on Arbitrum, Ethereum and X Layer, into the Spark Blue Chip USDT0 vault (2, 3)
+    //   Phase 8  spUSDC between Ethereum and X Layer (1, 4)
+    function test_E2E_spell_allPathsAtNewLimits() external {
+        _fullE2E_executeAndAssertTreasury();
+        _fullE2E_setUpClocks();
+
+        _fullE2E_capAutomator();
+        _fullE2E_sentoraPyusdVault();
+
+        _fullE2E_uniswapV4Withdraw(PYUSD_USDS_POOL_ID, 6);   // Deposit limit 10,000,000 per round
+        _fullE2E_uniswapV4Withdraw(USDT_USDS_POOL_ID,  11);  // Deposit limit 5,000,000 per round
+
+        _fullE2E_cctpEthereumToArbitrum();
+        _fullE2E_psm3AndCctpToEthereum(ChainIdUtils.ArbitrumOne(), 10_000_000e6);  // 50,000,000 arrived over CCTP
+        _fullE2E_psm3AndCctpToEthereum(ChainIdUtils.Base(),        60_000_000e6);
+
+        _fullE2E_spUsdtArbitrum();
+        _fullE2E_spUsdtEthereum();
+        _fullE2E_xlayerUsdt0Vault();
+
+        _fullE2E_spUsdcEthereumToXLayer();
+        _fullE2E_spUsdcXLayerToEthereum();
+    }
+
+    /*** Phase 1: execution **********************************************************************/
+
+    function _fullE2E_executeAndAssertTreasury() internal {
+        chainData[ChainIdUtils.Ethereum()].domain.selectFork();
+        _warpToForkBlock(ChainIdUtils.Ethereum());
+
+        IPool pool = IPool(SparkLend.POOL);
+
+        address[] memory reserves = pool.getReservesList();
+
+        uint256[] memory expectedClaims  = new uint256[](reserves.length);
+        uint256[] memory recipientBefore = new uint256[](reserves.length);
+
+        for (uint256 i; i < reserves.length; ++i) {
+            DataTypes.ReserveData memory data = pool.getReserveData(reserves[i]);
+
+            // The claim is the treasury's spToken balance plus the reserve's accrued, not yet minted, share.
+            expectedClaims[i] =
+                IERC20(data.aTokenAddress).balanceOf(_fullE2E_treasury(data.aTokenAddress)) +
+                uint256(data.accruedToTreasury) * pool.getReserveNormalizedIncome(reserves[i]) / 1e27;
+
+            recipientBefore[i] = IERC20(data.aTokenAddress).balanceOf(_fullE2E_reserveRecipient(data.aTokenAddress));
+        }
+
+        uint256[8] memory before = [
+            eth_usds.balanceOf(Ethereum.SPARK_PROXY),
+            eth_usds.balanceOf(Ethereum.SPARK_FOUNDATION_MULTISIG),
+            eth_usds.balanceOf(Ethereum.SPARK_ASSET_FOUNDATION_MULTISIG),
+            IERC20(Ethereum.SPK).balanceOf(Ethereum.SPARK_PROXY),
+            IERC20(Ethereum.SPK).totalSupply(),
+            eth_susds.balanceOf(Ethereum.ALM_PROXY),
+            eth_usdc.balanceOf(Ethereum.ALM_PROXY),
+            eth_susdc.balanceOf(eth_spUSDCPAU_almProxy)
+        ];
+
+        uint256 outstanding = eth_spUsdc.assetsOutstanding();
+
+        uint256 susdsBurned = eth_susds.previewWithdraw(outstanding * 1e12);
+        uint256 susdcMinted = eth_susdc.previewDeposit(outstanding);
+
+        assertGt(outstanding, 0);
+
+        // Same sequence as `test_E2E_spUsdcPau_ethereumXLayerFullFlow_monolith`.
+        _executeMainnetPayload();
+
+        chainData[ChainIdUtils.XLayer()].domain.selectFork();
+        _warpToForkBlock(ChainIdUtils.XLayer());
+
+        OptimismBridgeTesting.relayMessagesToDestination(chainData[ChainIdUtils.XLayer()].bridges[0], false);
+
+        chainData[ChainIdUtils.Ethereum()].domain.selectFork();
+
+        _relayMessageOverBridges();
+        _executeForeignPayloads();
+
+        chainData[ChainIdUtils.Ethereum()].domain.selectFork();
+        _warpToForkBlock(ChainIdUtils.Ethereum());
+
+        // Item 8: every reserve's claim reaches its recipient and the treasury is emptied.
+        uint256 claimed;
+
+        for (uint256 i; i < reserves.length; ++i) {
+            DataTypes.ReserveData memory data = pool.getReserveData(reserves[i]);
+
+            assertApproxEqAbs(
+                IERC20(data.aTokenAddress).balanceOf(_fullE2E_reserveRecipient(data.aTokenAddress)),
+                recipientBefore[i] + expectedClaims[i],
+                2  // spToken balance rounding
+            );
+
+            assertLe(IERC20(data.aTokenAddress).balanceOf(_fullE2E_treasury(data.aTokenAddress)), 1);
+
+            assertEq(data.accruedToTreasury, 0);
+
+            if (expectedClaims[i] > 0) ++claimed;
+        }
+
+        assertGt(claimed, 0);
+
+        // Item 9: grants.
+        assertEq(eth_usds.balanceOf(Ethereum.SPARK_PROXY),                     before[0] - 865_000e18 - 45_000e18);
+        assertEq(eth_usds.balanceOf(Ethereum.SPARK_FOUNDATION_MULTISIG),       before[1] + 865_000e18);
+        assertEq(eth_usds.balanceOf(Ethereum.SPARK_ASSET_FOUNDATION_MULTISIG), before[2] + 45_000e18);
+
+        // Item 10: SPK burn.
+        assertEq(IERC20(Ethereum.SPK).balanceOf(Ethereum.SPARK_PROXY), before[3] - 203_814_464.427426847666843817e18);
+        assertEq(IERC20(Ethereum.SPK).totalSupply(),                   before[4] - 203_814_464.427426847666843817e18);
+
+        // Item 1.6: the Spark Liquidity Layer's sUSDS became sUSDC in the spUSDC PAU, worth what the vault has out.
+        assertEq(eth_susds.balanceOf(Ethereum.ALM_PROXY),      before[5] - susdsBurned);
+        assertEq(eth_usdc.balanceOf(Ethereum.ALM_PROXY),       before[6]);
+        assertEq(eth_susdc.balanceOf(eth_spUSDCPAU_almProxy),  before[7] + susdcMinted);
+
+        assertEq(eth_spUsdc.assetsOutstanding(), outstanding);
+
+        assertApproxEqAbs(eth_susdc.convertToAssets(susdcMinted), outstanding, 1);  // Rounding
+
+        // The temporary roles and the approval are gone.
+        assertEq(eth_legacy_controller.hasRole(eth_legacy_controller.RELAYER(), Ethereum.SPARK_PROXY), false);
+        assertEq(eth_legacy_almProxy.hasRole(eth_legacy_almProxy.CONTROLLER(),  Ethereum.SPARK_PROXY), false);
+
+        assertEq(eth_usdc.allowance(Ethereum.ALM_PROXY, Ethereum.SUSDC), 0);
+
+        // Item 1.5: the Spark Liquidity Layer can no longer take from or transfer to spUSDC.
+        vm.expectRevert("RateLimits/zero-maxAmount");
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        eth_legacy_controller.takeFromSparkVault(address(eth_spUsdc), 1);
+
+        vm.expectRevert("RateLimits/zero-maxAmount");
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        eth_legacy_controller.transferAsset(Ethereum.USDC, address(eth_spUsdc), 1);
+    }
+
+    function _fullE2E_treasury(address aToken) internal pure returns (address) {
+        return aToken == SparkLend.DAI_SPTOKEN ? SparkLend.DAI_TREASURY : SparkLend.TREASURY;
+    }
+
+    function _fullE2E_reserveRecipient(address aToken) internal pure returns (address) {
+        if (
+            aToken == SparkLend.DAI_SPTOKEN   ||
+            aToken == SparkLend.USDS_SPTOKEN  ||
+            aToken == SparkLend.USDC_SPTOKEN  ||
+            aToken == SparkLend.PYUSD_SPTOKEN ||
+            aToken == SparkLend.USDT_SPTOKEN  ||
+            aToken == SparkLend.USDG_SPTOKEN  ||
+            aToken == SparkLend.RLUSD_SPTOKEN
+        ) return Ethereum.ALM_PROXY;
+
+        return Ethereum.ALM_OPS_MULTISIG;
+    }
+
+    // Each chain keeps its own clock, re-applied on every fork switch (`_spUsdtE2ESelectFork`).
+    function _fullE2E_setUpClocks() internal {
+        uint256[4] memory chains = [ChainIdUtils.Ethereum(), ChainIdUtils.ArbitrumOne(), ChainIdUtils.Base(), ChainIdUtils.XLayer()];
+
+        for (uint256 i; i < chains.length; ++i) {
+            chainData[chains[i]].domain.selectFork();
+
+            _spUsdtPauE2ETimestamp[chains[i]] = block.timestamp > forkTimestamp[chains[i]] ? block.timestamp : forkTimestamp[chains[i]];
+
+            // Discard stale Ethereum -> destination packets so only this flow's messages are relayed.
+            if (chains[i] == ChainIdUtils.ArbitrumOne() || chains[i] == ChainIdUtils.XLayer()) _drainLZPendingPackets(chains[i]);
+        }
+    }
+
+    function _fullE2E_skip(uint256 chainId, uint256 duration) internal {
+        _spUsdtE2ESelectFork(chainId);
+
+        skip(duration);
+        vm.roll(block.number + 1);
+
+        _spUsdtPauE2ETimestamp[chainId] = block.timestamp;
+    }
+
+    /*** Phase 2: SparkLend cap automator (Item 7) ***********************************************/
+
+    function _fullE2E_capAutomator() internal {
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        address borrower = makeAddr("borrower");
+
+        // 7.2 WETH supply: the first update pulls the cap down to supply plus the new 25,000 gap, and increases are
+        //     an hour apart.
+        _fullE2E_awaitSupplyCooldown(Ethereum.WETH);
+
+        uint256 wethCap = _fullE2E_execSupplyCap(Ethereum.WETH, 25_000);
+
+        deal(Ethereum.WETH, borrower, 20_000e18);
+
+        vm.startPrank(borrower);
+        IERC20(Ethereum.WETH).approve(SparkLend.POOL, 20_000e18);
+        IPool(SparkLend.POOL).supply(Ethereum.WETH, 10_000e18, borrower, 0);
+        vm.stopPrank();
+
+        vm.roll(block.number + 1);
+
+        assertEq(_fullE2E_execSupplyCap(Ethereum.WETH, 25_000), wethCap + 10_000);
+
+        vm.prank(borrower);
+        IPool(SparkLend.POOL).supply(Ethereum.WETH, 10_000e18, borrower, 0);
+
+        _fullE2E_skip(ChainIdUtils.Ethereum(), 1 hours - 1);
+
+        vm.prank(Ethereum.ALM_PROXY_FREEZABLE);
+        ICapAutomator(SparkLend.CAP_AUTOMATOR).exec(Ethereum.WETH);
+
+        assertEq(_fullE2E_supplyCap(Ethereum.WETH), wethCap + 10_000);  // Cooldown
+
+        _fullE2E_skip(ChainIdUtils.Ethereum(), 1);
+
+        assertGe(_fullE2E_execSupplyCap(Ethereum.WETH, 25_000), wethCap + 20_000);  // Interest on top
+
+        // 7.2 The other non-stablecoin configurations.
+        _fullE2E_execSupplyCap(Ethereum.WSTETH, 20_000);
+        _fullE2E_execSupplyCap(Ethereum.WEETH,  2_500);
+        _fullE2E_execSupplyCap(Ethereum.CBBTC,  250);
+        _fullE2E_execSupplyCap(Ethereum.WBTC,   250);
+
+        _fullE2E_execBorrowCap(Ethereum.WETH,  10_000);
+        _fullE2E_execBorrowCap(Ethereum.CBBTC, 50);
+
+        // 7.1 Stablecoin borrow caps: the first update sets each cap to borrows plus the gap.
+        _fullE2E_stablecoinBorrowCap(Ethereum.USDC,  5_000_000,  borrower, true);
+        _fullE2E_stablecoinBorrowCap(Ethereum.USDT,  25_000_000, borrower, true);
+        _fullE2E_stablecoinBorrowCap(Ethereum.DAI,   5_000_000,  borrower, false);
+        _fullE2E_stablecoinBorrowCap(Ethereum.RLUSD, 5_000_000,  borrower, false);
+        _fullE2E_stablecoinBorrowCap(Ethereum.PYUSD, 5_000_000,  borrower, false);
+        _fullE2E_stablecoinBorrowCap(Ethereum.USDS,  25_000_000, borrower, false);
+    }
+
+    function _fullE2E_stablecoinBorrowCap(address asset, uint256 gap, address borrower, bool followUp) internal {
+        uint256 unit = 10 ** IERC20Metadata(asset).decimals();
+
+        uint256 capBefore = _fullE2E_borrowCap(asset);
+        uint256 cap       = _fullE2E_execBorrowCap(asset, gap);
+
+        // Before the spell the cap was either unset or far above borrows; it now tracks them.
+        assertTrue(capBefore == 0 || capBefore > cap);
+
+        if (!followUp) return;
+
+        // The cap binds: a borrow past the gap reverts, a borrow inside it goes through.
+        vm.expectRevert(bytes("50"));  // BORROW_CAP_EXCEEDED
+        vm.prank(borrower);
+        IPool(SparkLend.POOL).borrow(asset, (gap + 1) * unit, 2, 0, borrower);
+
+        vm.prank(borrower);
+        IPool(SparkLend.POOL).borrow(asset, 100_000 * unit, 2, 0, borrower);
+
+        assertEq(IERC20(asset).balanceOf(borrower), 100_000 * unit);
+
+        // The first increase is immediate, the next one waits out the 15 minute cooldown.
+        vm.roll(block.number + 1);
+
+        assertApproxEqAbs(_fullE2E_execBorrowCap(asset, gap), cap + 100_000, 1);  // Whole-token rounding
+
+        cap = _fullE2E_borrowCap(asset);
+
+        vm.prank(borrower);
+        IPool(SparkLend.POOL).borrow(asset, 100_000 * unit, 2, 0, borrower);
+
+        _fullE2E_skip(ChainIdUtils.Ethereum(), 15 minutes - 1);
+
+        vm.prank(Ethereum.ALM_PROXY_FREEZABLE);
+        ICapAutomator(SparkLend.CAP_AUTOMATOR).exec(asset);
+
+        assertEq(_fullE2E_borrowCap(asset), cap);  // Cooldown
+
+        _fullE2E_skip(ChainIdUtils.Ethereum(), 1);
+
+        assertGe(_fullE2E_execBorrowCap(asset, gap), cap + 100_000);  // Interest on top
+    }
+
+    // Updates the caps and asserts the supply cap is supply plus `gap`, in whole tokens.
+    function _fullE2E_execSupplyCap(address asset, uint256 gap) internal returns (uint256 cap) {
+        ICapAutomator capAutomator = ICapAutomator(SparkLend.CAP_AUTOMATOR);
+
+        uint256 capBefore = _fullE2E_supplyCap(asset);
+
+        ( uint48 max, uint48 configGap, uint48 cooldown, , uint48 lastIncreaseTime ) = capAutomator.supplyCapConfigs(asset);
+
+        assertEq(configGap, gap);
+        assertEq(cooldown,  1 hours);
+
+        vm.prank(Ethereum.ALM_PROXY_FREEZABLE);
+        capAutomator.exec(asset);
+
+        DataTypes.ReserveData memory data = IPool(SparkLend.POOL).getReserveData(asset);
+
+        uint256 supply =
+            (IScaledBalanceTokenLike(data.aTokenAddress).scaledTotalSupply() + uint256(data.accruedToTreasury))
+            * data.liquidityIndex / 1e27
+            / 10 ** IERC20Metadata(asset).decimals();
+
+        uint256 expected = supply + gap < max ? supply + gap : max;
+
+        cap = _fullE2E_supplyCap(asset);
+
+        // An increase inside the cooldown is the only case in which the cap does not move.
+        if (expected > capBefore && block.timestamp < lastIncreaseTime + cooldown) {
+            assertEq(cap, capBefore);
+        } else {
+            assertApproxEqAbs(cap, expected, 1);  // Ray rounding at a whole-token boundary
+        }
+    }
+
+    // Updates the caps and asserts the borrow cap is borrows plus `gap`, in whole tokens.
+    function _fullE2E_execBorrowCap(address asset, uint256 gap) internal returns (uint256 cap) {
+        ICapAutomator capAutomator = ICapAutomator(SparkLend.CAP_AUTOMATOR);
+
+        uint256 capBefore = _fullE2E_borrowCap(asset);
+
+        ( uint48 max, uint48 configGap, uint48 cooldown, , uint48 lastIncreaseTime ) = capAutomator.borrowCapConfigs(asset);
+
+        assertEq(configGap, gap);
+
+        vm.prank(Ethereum.ALM_PROXY_FREEZABLE);
+        capAutomator.exec(asset);
+
+        uint256 borrows =
+            IERC20(IPool(SparkLend.POOL).getReserveData(asset).variableDebtTokenAddress).totalSupply()
+            / 10 ** IERC20Metadata(asset).decimals();
+
+        uint256 expected = borrows + gap < max ? borrows + gap : max;
+
+        cap = _fullE2E_borrowCap(asset);
+
+        if (expected > capBefore && block.timestamp < lastIncreaseTime + cooldown) {
+            assertEq(cap, capBefore);
+        } else {
+            assertEq(cap, expected);
+        }
+    }
+
+    // Moves the clock past the supply cap's increase cooldown so the next increase is not held back.
+    function _fullE2E_awaitSupplyCooldown(address asset) internal {
+        ( , , uint48 cooldown, , uint48 lastIncreaseTime ) = ICapAutomator(SparkLend.CAP_AUTOMATOR).supplyCapConfigs(asset);
+
+        if (block.timestamp < lastIncreaseTime + cooldown) {
+            _fullE2E_skip(ChainIdUtils.Ethereum(), lastIncreaseTime + cooldown - block.timestamp);
+        }
+    }
+
+    function _fullE2E_supplyCap(address asset) internal view returns (uint256) {
+        return IPool(SparkLend.POOL).getReserveData(asset).configuration.getSupplyCap();
+    }
+
+    function _fullE2E_borrowCap(address asset) internal view returns (uint256) {
+        return IPool(SparkLend.POOL).getReserveData(asset).configuration.getBorrowCap();
+    }
+
+    /*** Phase 3: Sentora x Spark PYUSD vault (Item 6) *******************************************/
+
+    function _fullE2E_sentoraPyusdVault() internal {
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        IERC20             pyusd = IERC20(Ethereum.PYUSD);
+        IMorphoVaultV2Like vault = IMorphoVaultV2Like(SENTORA_PYUSD_VAULT);
+
+        bytes32 depositKey  = RateLimitHelpers.makeAddressKey(eth_legacy_controller.LIMIT_4626_DEPOSIT(),  SENTORA_PYUSD_VAULT);
+        bytes32 withdrawKey = RateLimitHelpers.makeAddressKey(eth_legacy_controller.LIMIT_4626_WITHDRAW(), SENTORA_PYUSD_VAULT);
+
+        uint256 proxyBalance = pyusd.balanceOf(Ethereum.ALM_PROXY);
+        uint256 vaultBalance = pyusd.balanceOf(address(vault));
+
+        deal(Ethereum.PYUSD, Ethereum.ALM_PROXY, proxyBalance + 10_000_000e6 + 1);
+
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(depositKey),  10_000_000e6);
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(withdrawKey), type(uint256).max);
+
+        // A deposit that would price a share above three PYUSD is rejected.
+        vm.mockCall(SENTORA_PYUSD_VAULT, abi.encodeWithSelector(IERC4626.deposit.selector), abi.encode(1e18 - 1));
+
+        vm.expectRevert("MC/exchange-rate-too-high");
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        eth_legacy_controller.depositERC4626(SENTORA_PYUSD_VAULT, 3e6, 0);
+
+        vm.clearMockedCalls();
+
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        eth_legacy_controller.depositERC4626(SENTORA_PYUSD_VAULT, 10_000_000e6 + 1, 0);
+
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        uint256 shares = eth_legacy_controller.depositERC4626(SENTORA_PYUSD_VAULT, 10_000_000e6, 0);
+
+        assertEq(pyusd.balanceOf(Ethereum.ALM_PROXY), proxyBalance + 1);
+        assertEq(pyusd.balanceOf(address(vault)),     vaultBalance + 10_000_000e6);
+
+        assertEq(vault.balanceOf(Ethereum.ALM_PROXY), shares);
+
+        assertApproxEqAbs(vault.convertToAssets(shares), 10_000_000e6, 1);
+
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(depositKey), 0);
+
+        // Sentora puts the deposit to work in the four markets.
+        vm.startPrank(SENTORA_ALLOCATOR);
+        vault.allocate(SENTORA_PYUSD_VAULT_ADAPTER, abi.encode(_pyusdMarket(Ethereum.WETH,  WETH_PYUSD_ORACLE,  0.86e18)), 3_000_000e6);
+        vault.allocate(SENTORA_PYUSD_VAULT_ADAPTER, abi.encode(_pyusdMarket(Ethereum.WBTC,  WBTC_PYUSD_ORACLE,  0.86e18)), 3_000_000e6);
+        vault.allocate(SENTORA_PYUSD_VAULT_ADAPTER, abi.encode(_pyusdMarket(Ethereum.CBBTC, CBBTC_PYUSD_ORACLE, 0.86e18)), 3_000_000e6);
+        vault.allocate(SENTORA_PYUSD_VAULT_ADAPTER, abi.encode(_pyusdMarket(Ethereum.WEETH, WEETH_PYUSD_ORACLE, 0.77e18)), 1_000_000e6);
+        vm.stopPrank();
+
+        assertEq(pyusd.balanceOf(address(vault)), vaultBalance);
+
+        // The deposit limit refills at 100,000,000 a day.
+        _fullE2E_skip(ChainIdUtils.Ethereum(), 1 hours);
+
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(depositKey), uint256(100_000_000e6) / 1 days * 1 hours);
+
+        _fullE2E_skip(ChainIdUtils.Ethereum(), 2 hours);
+
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(depositKey), 10_000_000e6);
+
+        // Spark's sentinel pulls the funds back and the whole position leaves in one withdrawal.
+        vm.startPrank(SPARK_SENTINEL);
+        vault.deallocate(SENTORA_PYUSD_VAULT_ADAPTER, abi.encode(_pyusdMarket(Ethereum.WETH,  WETH_PYUSD_ORACLE,  0.86e18)), 3_000_000e6 - 1);
+        vault.deallocate(SENTORA_PYUSD_VAULT_ADAPTER, abi.encode(_pyusdMarket(Ethereum.WBTC,  WBTC_PYUSD_ORACLE,  0.86e18)), 3_000_000e6 - 1);
+        vault.deallocate(SENTORA_PYUSD_VAULT_ADAPTER, abi.encode(_pyusdMarket(Ethereum.CBBTC, CBBTC_PYUSD_ORACLE, 0.86e18)), 3_000_000e6 - 1);
+        vault.deallocate(SENTORA_PYUSD_VAULT_ADAPTER, abi.encode(_pyusdMarket(Ethereum.WEETH, WEETH_PYUSD_ORACLE, 0.77e18)), 1_000_000e6 - 1);
+        vm.stopPrank();
+
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        eth_legacy_controller.withdrawERC4626(SENTORA_PYUSD_VAULT, 10_000_000e6 - 4, type(uint256).max);
+
+        assertEq(pyusd.balanceOf(Ethereum.ALM_PROXY), proxyBalance + 10_000_000e6 - 3);
+        assertEq(pyusd.balanceOf(address(vault)),     vaultBalance);
+
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(depositKey),  10_000_000e6);
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(withdrawKey), type(uint256).max);
+    }
+
+    /*** Phase 4: Uniswap v4 withdrawals (Item 4.1) **********************************************/
+
+    // Builds a position over `rounds` deposits, each just under the deposit limit, then removes all of it in one call.
+    // Before the spell the withdrawal was capped at 50,000,000.
+    function _fullE2E_uniswapV4Withdraw(bytes32 poolId, uint256 rounds) internal {
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        FullE2EUniswapV4Vars memory v;
+
+        PoolKey memory poolKey = IPositionManagerLike(UniswapV4Lib._POSITION_MANAGER).poolKeys(bytes25(poolId));
+
+        v.asset0 = Currency.unwrap(poolKey.currency0);
+        v.asset1 = Currency.unwrap(poolKey.currency1);
+
+        bytes32 withdrawKey = RateLimitHelpers.makeBytes32Key(eth_legacy_controller.LIMIT_UNISWAP_V4_WITHDRAW(), poolId);
+
+        ( v.tickLower, v.tickUpper, v.liquidity ) = _fullE2E_uniswapV4Round(
+            poolId,
+            RateLimitHelpers.makeBytes32Key(eth_legacy_controller.LIMIT_UNISWAP_V4_DEPOSIT(), poolId)
+        );
+
+        ( v.amount0, v.amount1 ) = _quoteLiquidity(poolId, v.tickLower, v.tickUpper, v.liquidity);
+
+        v.amount0 += 1;
+        v.amount1 += 1;
+
+        v.balance0 = IERC20(v.asset0).balanceOf(Ethereum.ALM_PROXY);
+        v.balance1 = IERC20(v.asset1).balanceOf(Ethereum.ALM_PROXY);
+
+        v.tokenId = IPositionManagerLike(UniswapV4Lib._POSITION_MANAGER).nextTokenId();
+
+        for (uint256 i; i < rounds; ++i) {
+            deal(v.asset0, Ethereum.ALM_PROXY, v.balance0 + v.amount0);
+            deal(v.asset1, Ethereum.ALM_PROXY, v.balance1 + v.amount1);
+
+            vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+
+            if (i == 0) {
+                _mintUniswapV4Position(Ethereum.ALM_CONTROLLER, poolId, v.tickLower, v.tickUpper, v.liquidity, v.amount0, v.amount1);
+            } else {
+                _increaseLiquidityUniswapV4(Ethereum.ALM_CONTROLLER, poolId, v.tokenId, v.liquidity, v.amount0, v.amount1);
+            }
+
+            _fullE2E_skip(ChainIdUtils.Ethereum(), 1 days);  // Refill the deposit limit
+        }
+
+        // Unused dust from each round aside, the proxy is back to its starting balances.
+        deal(v.asset0, Ethereum.ALM_PROXY, v.balance0);
+        deal(v.asset1, Ethereum.ALM_PROXY, v.balance1);
+
+        assertEq(IPositionManagerLike(UniswapV4Lib._POSITION_MANAGER).ownerOf(v.tokenId),              Ethereum.ALM_PROXY);
+        assertEq(IPositionManagerLike(UniswapV4Lib._POSITION_MANAGER).getPositionLiquidity(v.tokenId), v.liquidity * rounds);
+
+        v.positionValue = (_toNormalizedAmount(v.asset0, v.amount0 - 1) + _toNormalizedAmount(v.asset1, v.amount1 - 1)) * rounds;
+
+        assertGt(v.positionValue, 50_000_000e18);
+
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(withdrawKey), type(uint256).max);
+
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        _decreaseLiquidityUniswapV4(Ethereum.ALM_CONTROLLER, poolId, v.tokenId, uint128(v.liquidity * rounds), 0, 0);
+
+        assertEq(IPositionManagerLike(UniswapV4Lib._POSITION_MANAGER).getPositionLiquidity(v.tokenId), 0);
+
+        v.withdrawn =
+            _toNormalizedAmount(v.asset0, IERC20(v.asset0).balanceOf(Ethereum.ALM_PROXY) - v.balance0) +
+            _toNormalizedAmount(v.asset1, IERC20(v.asset1).balanceOf(Ethereum.ALM_PROXY) - v.balance1);
+
+        // More than the old 50,000,000 limit comes out in one call, and it is what went in.
+        assertGt(v.withdrawn, 50_000_000e18);
+
+        assertApproxEqRel(v.withdrawn, v.positionValue, 0.0001e18);
+
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(withdrawKey), type(uint256).max);
+    }
+
+    // Liquidity for one deposit of 99.9% of the pool's deposit limit, in the middle of the allowed tick range.
+    function _fullE2E_uniswapV4Round(bytes32 poolId, bytes32 depositKey)
+        internal view returns (int24 tickLower, int24 tickUpper, uint128 liquidity)
+    {
+        uint24 maxTickSpacing;
+
+        ( tickLower, tickUpper, maxTickSpacing ) = eth_legacy_controller.uniswapV4TickLimits(poolId);
+
+        int24 middleTick = (tickLower + tickUpper) / 2;
+
+        tickLower = int24(middleTick - int32(uint32(maxTickSpacing)) / 2);
+        tickUpper = int24(middleTick + int32(uint32(maxTickSpacing)) / 2);
+
+        PoolKey memory poolKey = IPositionManagerLike(UniswapV4Lib._POSITION_MANAGER).poolKeys(bytes25(poolId));
+
+        ( uint256 amount0, uint256 amount1 ) = _quoteLiquidity(poolId, tickLower, tickUpper, 1e18);
+
+        uint256 value =
+            _toNormalizedAmount(Currency.unwrap(poolKey.currency0), amount0) +
+            _toNormalizedAmount(Currency.unwrap(poolKey.currency1), amount1);
+
+        uint256 depositMax = eth_legacy_rateLimits.getRateLimitData(depositKey).maxAmount;
+
+        liquidity = uint128(1e18 * (depositMax * 999 / 1000) / value);
+    }
+
+    /*** Phase 5 and 6: CCTP and PSM3 (Items 4, 5) ***********************************************/
+
+    function _fullE2E_cctpEthereumToArbitrum() internal {
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        bytes32 domainKey = RateLimitHelpers.makeUint32Key(eth_legacy_controller.LIMIT_USDC_TO_DOMAIN(), CCTPForwarder.DOMAIN_ID_CIRCLE_ARBITRUM_ONE);
+
+        uint256 proxyBalance = eth_usdc.balanceOf(Ethereum.ALM_PROXY);
+        uint256 usdcSupply   = eth_usdc.totalSupply();
+
+        deal(Ethereum.USDC, Ethereum.ALM_PROXY, proxyBalance + 50_000_000e6);
+
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(domainKey), 50_000_000e6);
+
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        eth_legacy_controller.transferUSDCToCCTP(50_000_000e6 + 1, CCTPForwarder.DOMAIN_ID_CIRCLE_ARBITRUM_ONE);
+
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        eth_legacy_controller.transferUSDCToCCTP(50_000_000e6, CCTPForwarder.DOMAIN_ID_CIRCLE_ARBITRUM_ONE);
+
+        assertEq(eth_usdc.balanceOf(Ethereum.ALM_PROXY), proxyBalance);
+        assertEq(eth_usdc.totalSupply(),                 usdcSupply - 50_000_000e6);
+
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(domainKey), 0);
+
+        // The limit refills at the new 50,000,000 a day, twice the old slope.
+        _fullE2E_skip(ChainIdUtils.Ethereum(), 12 hours);
+
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(domainKey), uint256(50_000_000e6) / 1 days * 12 hours);
+
+        _fullE2E_skip(ChainIdUtils.Ethereum(), 12 hours + 1 minutes);
+
+        assertEq(eth_legacy_rateLimits.getCurrentRateLimit(domainKey), 50_000_000e6);
+
+        // The USDC lands in the Arbitrum Spark Liquidity Layer.
+        _spUsdtE2ESelectFork(ChainIdUtils.ArbitrumOne());
+
+        uint256 arbitrumBalance = IERC20(Arbitrum.USDC).balanceOf(Arbitrum.ALM_PROXY);
+
+        CCTPV2BridgeTesting.relayMessagesToDestination(chainData[ChainIdUtils.ArbitrumOne()].bridges[3], true);
+
+        _spUsdtE2ESelectFork(ChainIdUtils.ArbitrumOne());
+
+        assertEq(IERC20(Arbitrum.USDC).balanceOf(Arbitrum.ALM_PROXY), arbitrumBalance + 50_000_000e6);
+    }
+
+    // Deposits into PSM3 until the proxy has put in 60,000,000 USDC, withdraws it in one call (the old limit was
+    // 50,000,000) and sends 50,000,000 of it to Ethereum over CCTP V2.
+    function _fullE2E_psm3AndCctpToEthereum(uint256 chainId, uint256 dealAmount) internal {
+        _fullE2E_skip(chainId, 1 days);  // Start from full limits
+
+        bool isArbitrum = chainId == ChainIdUtils.ArbitrumOne();
+
+        IERC20            usdc       = IERC20(isArbitrum ? Arbitrum.USDC : Base.USDC);
+        address           proxy      = isArbitrum ? Arbitrum.ALM_PROXY : Base.ALM_PROXY;
+        address           relayer    = isArbitrum ? Arbitrum.ALM_RELAYER_MULTISIG : Base.ALM_RELAYER_MULTISIG;
+        ForeignController controller = isArbitrum ? arb_legacy_controller : base_legacy_controller;
+        IRateLimits       rateLimits = isArbitrum ? arb_legacy_rateLimits : base_legacy_rateLimits;
+
+        bytes32 depositKey  = RateLimitHelpers.makeAddressKey(controller.LIMIT_PSM_DEPOSIT(),  address(usdc));
+        bytes32 withdrawKey = RateLimitHelpers.makeAddressKey(controller.LIMIT_PSM_WITHDRAW(), address(usdc));
+
+        uint256 proxyBalance = usdc.balanceOf(proxy);
+
+        deal(address(usdc), proxy, proxyBalance + dealAmount);
+
+        for (uint256 remaining = 60_000_000e6; remaining > 0;) {
+            uint256 limit  = rateLimits.getCurrentRateLimit(depositKey);
+            uint256 amount = remaining < limit ? remaining : limit;
+
+            vm.prank(relayer);
+            controller.depositPSM(address(usdc), amount);
+
+            remaining -= amount;
+
+            if (remaining > 0) _fullE2E_skip(chainId, 1 days);
+        }
+
+        assertEq(usdc.balanceOf(proxy), proxyBalance + dealAmount - 60_000_000e6);
+
+        assertEq(rateLimits.getCurrentRateLimit(withdrawKey), type(uint256).max);
+
+        vm.prank(relayer);
+        uint256 withdrawn = controller.withdrawPSM(address(usdc), 60_000_000e6);
+
+        assertEq(withdrawn, 60_000_000e6);
+
+        assertEq(usdc.balanceOf(proxy), proxyBalance + dealAmount);
+
+        assertEq(rateLimits.getCurrentRateLimit(withdrawKey), type(uint256).max);
+
+        _fullE2E_pauCctpToEthereum(chainId);
+    }
+
+    function _fullE2E_pauCctpToEthereum(uint256 chainId) internal {
+        bool isArbitrum = chainId == ChainIdUtils.ArbitrumOne();
+
+        IERC20          usdc       = IERC20(isArbitrum ? Arbitrum.USDC : Base.USDC);
+        address         proxy      = isArbitrum ? Arbitrum.ALM_PROXY : Base.ALM_PROXY;
+        ICCTPController controller = isArbitrum ? arb_sllPau_controller : base_sllPau_controller;
+        IRateLimits     rateLimits = isArbitrum ? arb_sllPau_rateLimits : base_sllPau_rateLimits;
+
+        bytes32 domainKey = controller.cctp_getToDomainRateLimitKey(CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM);
+
+        uint256 proxyBalance = usdc.balanceOf(proxy);
+        uint256 usdcSupply   = usdc.totalSupply();
+
+        assertEq(rateLimits.getCurrentRateLimit(domainKey), 50_000_000e6);
+
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        _callAsPAUAllocator(
+            _getSLLPAUContext(chainId),
+            address(controller),
+            abi.encodeCall(ICCTPController.cctp_transfer, (50_000_000e6 + 1, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM, 0))
+        );
+
+        _callAsPAUAllocator(
+            _getSLLPAUContext(chainId),
+            address(controller),
+            abi.encodeCall(ICCTPController.cctp_transfer, (50_000_000e6, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM, 0))
+        );
+
+        assertEq(usdc.balanceOf(proxy), proxyBalance - 50_000_000e6);
+        assertEq(usdc.totalSupply(),    usdcSupply   - 50_000_000e6);
+
+        assertEq(rateLimits.getCurrentRateLimit(domainKey), 0);
+
+        // The limit refills at the new 500,000,000 a day.
+        _fullE2E_skip(chainId, 1 hours);
+
+        assertEq(rateLimits.getCurrentRateLimit(domainKey), uint256(500_000_000e6) / 1 days * 1 hours);
+
+        _fullE2E_skip(chainId, 2 hours);
+
+        assertEq(rateLimits.getCurrentRateLimit(domainKey), 50_000_000e6);
+
+        // The USDC lands in the Ethereum Spark Liquidity Layer.
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        uint256 mainnetBalance = eth_usdc.balanceOf(Ethereum.ALM_PROXY);
+
+        CCTPV2BridgeTesting.relayMessagesToSource(chainData[chainId].bridges[isArbitrum ? 3 : 2], true);
+
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        assertEq(eth_usdc.balanceOf(Ethereum.ALM_PROXY), mainnetBalance + 50_000_000e6);
+    }
+
+    /*** Phase 7: spUSDT (Items 2, 3) ************************************************************/
+
+    // A user deposits 30,000,000 USDT0, the planner takes all of it in one call (the old limit was 10,000,000), sends
+    // the 5,000,000 LayerZero maximum to Ethereum and returns the 25,000,000 transfer maximum to the vault.
+    function _fullE2E_spUsdtArbitrum() internal {
+        SpUsdtContext memory ctx = _getSpUsdtContext(ChainIdUtils.ArbitrumOne());
+
+        _fullE2E_userDeposit(ChainIdUtils.ArbitrumOne(), 30_000_000e6);
+        _fullE2E_spUsdtTake(ChainIdUtils.ArbitrumOne(),  30_000_000e6);
+
+        bytes32 layerZeroKey = _getSpUsdtLayerZeroTransferRateLimitKey(ctx, Ethereum.USDT_OFT, LZ_EID_ETHEREUM);
+        bytes32 transferKey  = _getSpUsdtTransferRateLimitKey(ctx);
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(layerZeroKey), 5_000_000e6);
+        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey),  25_000_000e6);
+
+        _fullE2E_expectLayerZeroLimitRevert(ctx, LZ_EID_ETHEREUM, 5_000_000e6 + 1);
+
+        SpUsdtPauE2EVars memory v;
+
+        v.depositAmount = 5_000_000e6;
+
+        _spUsdtE2EBridgeToEthereum(ChainIdUtils.ArbitrumOne(), v);  // Sends, relays and asserts both sides
+
+        _spUsdtE2ESelectFork(ChainIdUtils.ArbitrumOne());
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(layerZeroKey), 0);
+
+        _fullE2E_expectTransferLimitRevert(ctx, 25_000_000e6 + 1);
+
+        _spUsdtE2ETransferToVault(ChainIdUtils.ArbitrumOne(), 25_000_000e6);
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey), 0);
+
+        // The limits refill at the new 300,000,000 and 50,000,000 a day.
+        _fullE2E_skip(ChainIdUtils.ArbitrumOne(), 1 hours);
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey),  uint256(300_000_000e6) / 1 days * 1 hours);
+        assertEq(ctx.rateLimits.getCurrentRateLimit(layerZeroKey), uint256(50_000_000e6)  / 1 days * 1 hours);
+
+        _fullE2E_userWithdraw(ChainIdUtils.ArbitrumOne(), 25_000_000e6);
+    }
+
+    // A user deposits 55,000,000 USDT and the planner takes all of it in one call. With the 5,000,000 from Arbitrum the
+    // spUSDT PAU then swaps 25,000,000 for USDS at the new limit, earns on it in sUSDS, sends the 25,000,000 and
+    // 5,000,000 LayerZero maximums to X Layer and Arbitrum, swaps back and returns 25,000,000 to the vault.
+    function _fullE2E_spUsdtEthereum() internal {
+        SpUsdtContext memory ctx = _getSpUsdtContext(ChainIdUtils.Ethereum());
+
+        _fullE2E_userDeposit(ChainIdUtils.Ethereum(), 55_000_000e6);
+        _fullE2E_spUsdtTake(ChainIdUtils.Ethereum(),  55_000_000e6);
+
+        // The Spark Liquidity Layer mints the USDS it swaps out.
+        vm.prank(Ethereum.ALM_RELAYER_MULTISIG);
+        eth_legacy_controller.mintUSDS(25_000_000e18);
+
+        SpUsdtPauE2EVars memory v;
+
+        v.swapAmount = 25_000_000e6;
+
+        _fullE2E_expectSwapLimitRevert(Ethereum.USDS, Ethereum.USDT, 25_000_000e18 + 1e12);
+
+        _spUsdtE2ESwap(Ethereum.USDS, Ethereum.USDT, 25_000_000e18, 25_000_000e6);  // Asserts balances and all four limits
+
+        assertEq(eth_sllPau_rateLimits.getCurrentRateLimit(_ethSll_swapAsset_initiateKey(Ethereum.USDS, Ethereum.USDT)),       0);
+        assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_swapAsset_completeKey(Ethereum.USDT, Ethereum.USDS)), 0);
+
+        _spUsdtE2EDepositSusds(v);
+
+        // LayerZero to X Layer and Arbitrum at the new maximums.
+        bytes32 xlayerKey   = _ethSpUsdt_layerZero_transferKey(LZ_EID_XLAYER);
+        bytes32 arbitrumKey = _ethSpUsdt_layerZero_transferKey(LZ_EID_ARBITRUM);
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(xlayerKey),   25_000_000e6);
+        assertEq(ctx.rateLimits.getCurrentRateLimit(arbitrumKey), 5_000_000e6);
+
+        _fullE2E_expectLayerZeroLimitRevert(ctx, LZ_EID_XLAYER, 25_000_000e6 + 1);
+
+        _spUsdtE2EBridgeFromEthereum(ChainIdUtils.XLayer(), 25_000_000e6);  // Sends, relays and asserts both sides
+
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        _fullE2E_expectLayerZeroLimitRevert(ctx, LZ_EID_ARBITRUM, 5_000_000e6 + 1);
+
+        _spUsdtE2EBridgeFromEthereum(ChainIdUtils.ArbitrumOne(), 5_000_000e6);
+
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(xlayerKey),   0);
+        assertEq(ctx.rateLimits.getCurrentRateLimit(arbitrumKey), 0);
+
+        // The limits refill at the new slopes.
+        _fullE2E_skip(ChainIdUtils.Ethereum(), 1 hours);
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(xlayerKey),   uint256(200_000_000e6) / 1 days * 1 hours);
+        assertEq(ctx.rateLimits.getCurrentRateLimit(arbitrumKey), uint256(50_000_000e6)  / 1 days * 1 hours);
+
+        assertEq(eth_sllPau_rateLimits.getCurrentRateLimit(_ethSll_swapAsset_initiateKey(Ethereum.USDS, Ethereum.USDT)),       uint256(500_000_000e18) / 1 days * 1 hours);
+        assertEq(eth_spUSDTPAU_rateLimits.getCurrentRateLimit(_ethSpUsdt_swapAsset_completeKey(Ethereum.USDT, Ethereum.USDS)), uint256(500_000_000e6)  / 1 days * 1 hours);
+
+        // A day in sUSDS, then back to USDT at the new limit in the other direction.
+        _fullE2E_skip(ChainIdUtils.Ethereum(), 23 hours);
+
+        _spUsdtE2ERedeemSusds(v);
+
+        assertGt(v.usdsRedeemed, 25_000_000e18);
+
+        _fullE2E_expectSwapLimitRevert(Ethereum.USDT, Ethereum.USDS, 25_000_000e6 + 1);
+
+        _spUsdtE2ESwap(Ethereum.USDT, Ethereum.USDS, 25_000_000e6, 25_000_000e18);
+
+        bytes32 transferKey = _getSpUsdtTransferRateLimitKey(ctx);
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey), 25_000_000e6);
+
+        _fullE2E_expectTransferLimitRevert(ctx, 25_000_000e6 + 1);
+
+        _spUsdtE2ETransferToVault(ChainIdUtils.Ethereum(), 25_000_000e6);
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey), 0);
+
+        _fullE2E_skip(ChainIdUtils.Ethereum(), 1 hours);
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey), uint256(500_000_000e6) / 1 days * 1 hours);
+
+        _fullE2E_userWithdraw(ChainIdUtils.Ethereum(), 25_000_000e6);
+    }
+
+    // The 25,000,000 USDT0 sent from Ethereum sits in the X Layer spUSDT ALM Proxy. The relayer deposits the 10,000,000
+    // maximum into the Spark Blue Chip USDT0 vault twice, allocates it and takes the whole position out in one call.
+    function _fullE2E_xlayerUsdt0Vault() internal {
+        _spUsdtE2ESelectFork(ChainIdUtils.XLayer());
+
+        IERC20             usdt0 = IERC20(XLayer.USDT0);
+        IMorphoVaultV2Like vault = IMorphoVaultV2Like(SPARK_BLUE_CHIP_USDT0_VAULT);
+
+        bytes32 depositKey  = RateLimitHelpers.makeAddressKey(xlayer_legacy_controller.LIMIT_4626_DEPOSIT(),  SPARK_BLUE_CHIP_USDT0_VAULT);
+        bytes32 withdrawKey = RateLimitHelpers.makeAddressKey(xlayer_legacy_controller.LIMIT_4626_WITHDRAW(), SPARK_BLUE_CHIP_USDT0_VAULT);
+
+        uint256 proxyBalance = usdt0.balanceOf(XLayer.SPUSDT_ALM_PROXY);
+        uint256 vaultBalance = usdt0.balanceOf(address(vault));
+
+        assertGe(proxyBalance, 25_000_000e6);
+
+        assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(depositKey),  10_000_000e6);
+        assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(withdrawKey), type(uint256).max);
+
+        // A deposit that would price a share above three USDT0 is rejected.
+        vm.mockCall(SPARK_BLUE_CHIP_USDT0_VAULT, abi.encodeWithSelector(IERC4626.deposit.selector), abi.encode(1e18 - 1));
+
+        vm.expectRevert("FC/exchange-rate-too-high");
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        xlayer_legacy_controller.depositERC4626(SPARK_BLUE_CHIP_USDT0_VAULT, 3e6, 0);
+
+        vm.clearMockedCalls();
+
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        xlayer_legacy_controller.depositERC4626(SPARK_BLUE_CHIP_USDT0_VAULT, 10_000_000e6 + 1, 0);
+
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        uint256 shares = xlayer_legacy_controller.depositERC4626(SPARK_BLUE_CHIP_USDT0_VAULT, 10_000_000e6, 0);
+
+        assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(depositKey), 0);
+
+        // The relayer allocates the deposit to the three markets.
+        vm.startPrank(XLayer.ALM_RELAYER_MULTISIG);
+        vault.allocate(SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER, abi.encode(_usdt0Market(XLayer.SPARK_VAULT_V2_SPUSDT, XLayer.MORPHO_SPUSDT_USDT0_ORACLE, 0.965e18)), 4_000_000e6);
+        vault.allocate(SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER, abi.encode(_usdt0Market(XLayer.SPARK_VAULT_V2_SPUSDC, XLayer.MORPHO_SPUSDC_USDC_ORACLE,  0.965e18)), 3_000_000e6);
+        vault.allocate(SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER, abi.encode(_usdt0Market(XLayer.XBTC,                  XLayer.MORPHO_XBTC_USDC_ORACLE,    0.86e18)),  3_000_000e6);
+        vm.stopPrank();
+
+        assertEq(usdt0.balanceOf(address(vault)), vaultBalance);
+
+        // The deposit limit refills at 100,000,000 a day, and a second maximum deposit goes in.
+        _fullE2E_skip(ChainIdUtils.XLayer(), 1 hours);
+
+        assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(depositKey), uint256(100_000_000e6) / 1 days * 1 hours);
+
+        _fullE2E_skip(ChainIdUtils.XLayer(), 2 hours);
+
+        assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(depositKey), 10_000_000e6);
+
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        shares += xlayer_legacy_controller.depositERC4626(SPARK_BLUE_CHIP_USDT0_VAULT, 10_000_000e6, 0);
+
+        assertEq(vault.balanceOf(XLayer.SPUSDT_ALM_PROXY), shares);
+
+        assertEq(usdt0.balanceOf(XLayer.SPUSDT_ALM_PROXY), proxyBalance - 20_000_000e6);
+        assertEq(usdt0.balanceOf(address(vault)),          vaultBalance + 10_000_000e6);
+
+        vm.startPrank(XLayer.ALM_RELAYER_MULTISIG);
+        vault.deallocate(SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER, abi.encode(_usdt0Market(XLayer.SPARK_VAULT_V2_SPUSDT, XLayer.MORPHO_SPUSDT_USDT0_ORACLE, 0.965e18)), 4_000_000e6 - 1);
+        vault.deallocate(SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER, abi.encode(_usdt0Market(XLayer.SPARK_VAULT_V2_SPUSDC, XLayer.MORPHO_SPUSDC_USDC_ORACLE,  0.965e18)), 3_000_000e6 - 1);
+        vault.deallocate(SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER, abi.encode(_usdt0Market(XLayer.XBTC,                  XLayer.MORPHO_XBTC_USDC_ORACLE,    0.86e18)),  3_000_000e6 - 1);
+        vm.stopPrank();
+
+        // 20,000,000 leaves in one withdrawal, with no limit.
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        xlayer_legacy_controller.withdrawERC4626(SPARK_BLUE_CHIP_USDT0_VAULT, 20_000_000e6 - 3, type(uint256).max);
+
+        assertEq(usdt0.balanceOf(XLayer.SPUSDT_ALM_PROXY), proxyBalance - 3);
+        assertEq(usdt0.balanceOf(address(vault)),          vaultBalance);
+
+        assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(depositKey),  10_000_000e6);
+        assertEq(xlayer_legacy_rateLimits.getCurrentRateLimit(withdrawKey), type(uint256).max);
+    }
+
+    function _fullE2E_userDeposit(uint256 chainId, uint256 amount) internal {
+        _spUsdtE2ESelectFork(chainId);
+
+        SpUsdtContext memory ctx = _getSpUsdtContext(chainId);
+
+        address user = makeAddr("user");
+
+        uint256 vaultBalance = IERC20(ctx.asset).balanceOf(ctx.vault);
+
+        deal(ctx.asset, user, amount);
+
+        vm.startPrank(user);
+        SafeERC20.forceApprove(IERC20(ctx.asset), ctx.vault, amount);
+        ISparkVaultV2Like(ctx.vault).deposit(amount, user);
+        vm.stopPrank();
+
+        assertEq(IERC20(ctx.asset).balanceOf(ctx.vault), vaultBalance + amount);
+    }
+
+    function _fullE2E_userWithdraw(uint256 chainId, uint256 amount) internal {
+        _spUsdtE2ESelectFork(chainId);
+
+        SpUsdtContext memory ctx = _getSpUsdtContext(chainId);
+
+        address user = makeAddr("user");
+
+        uint256 userBalance = IERC20(ctx.asset).balanceOf(user);
+
+        vm.prank(user);
+        IERC4626(ctx.vault).withdraw(amount, user, user);
+
+        assertEq(IERC20(ctx.asset).balanceOf(user), userBalance + amount);
+    }
+
+    function _fullE2E_spUsdtTake(uint256 chainId, uint256 amount) internal {
+        SpUsdtContext memory ctx = _getSpUsdtContext(chainId);
+
+        SpUsdtPauE2EVars memory v;
+
+        v.depositAmount = amount;
+
+        assertEq(ctx.rateLimits.getCurrentRateLimit(_getSpUsdtTakeRateLimitKey(ctx)), type(uint256).max);
+
+        _spUsdtE2ETake(chainId, v);  // Asserts balances and that the vault's accounting does not move
+    }
+
+    function _fullE2E_expectLayerZeroLimitRevert(SpUsdtContext memory ctx, uint32 destinationEndpointId, uint256 amount) internal {
+        ( , ILayerZeroFacet.MessagingFee memory fee ) = ILayerZeroController(ctx.controller)
+            .layerZero_quoteTransfer(ctx.oft, amount, destinationEndpointId);
+
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        _callAsAgent(
+            ctx.relayer,
+            ctx.plannerAgent,
+            ctx.agent,
+            ctx.controller,
+            abi.encodeCall(ILayerZeroController.layerZero_transfer, (ctx.oft, amount, destinationEndpointId)),
+            fee.nativeFee
+        );
+    }
+
+    function _fullE2E_expectTransferLimitRevert(SpUsdtContext memory ctx, uint256 amount) internal {
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        _callAsAgent(
+            ctx.relayer,
+            ctx.plannerAgent,
+            ctx.agent,
+            ctx.controller,
+            abi.encodeCall(ITransferAssetController.transferAsset_transfer, (ctx.asset, ctx.vault, amount)),
+            0
+        );
+    }
+
+    function _fullE2E_expectSwapLimitRevert(address assetOut, address assetIn, uint256 amountOut) internal {
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        _callAsAgent(
+            Ethereum.ALM_RELAYER_MULTISIG,
+            Ethereum.PLANNER_ADMINISTERED_AGENT,
+            Ethereum.SLL_ADMINISTERED_AGENT,
+            Ethereum.SLL_PAU_CONTROLLER,
+            abi.encodeCall(ISwapAssetController.swapAsset_initiateSwap, (Ethereum.SPUSDT_PAU_CONTROLLER, assetOut, assetIn, amountOut)),
+            0
+        );
+    }
+
+    /*** Phase 8: spUSDC (Items 1, 4) ************************************************************/
+
+    // A user deposits 20,000,000 USDC, the planner takes the vault's whole idle balance, withdraws from sUSDC and sends
+    // the 50,000,000 CCTP maximum to X Layer, then returns what it took and the user leaves.
+    function _fullE2E_spUsdcEthereumToXLayer() internal {
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        address user = makeAddr("user");
+
+        deal(Ethereum.USDC, user, 20_000_000e6);
+
+        vm.startPrank(user);
+        eth_usdc.approve(address(eth_spUsdc), 20_000_000e6);
+        uint256 shares = eth_spUsdc.deposit(20_000_000e6, user);
+        vm.stopPrank();
+
+        uint256 idle         = eth_usdc.balanceOf(address(eth_spUsdc));
+        uint256 proxyBalance = eth_usdc.balanceOf(eth_spUSDCPAU_almProxy);
+        uint256 susdcBalance = eth_susdc.balanceOf(eth_spUSDCPAU_almProxy);
+
+        assertGe(idle, 20_000_000e6);
+
+        _fullE2E_spUsdcCall(abi.encodeCall(ISparkVaultController.sparkVault_take, (address(eth_spUsdc), idle)));
+
+        assertEq(eth_usdc.balanceOf(address(eth_spUsdc)),    0);
+        assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy), proxyBalance + idle);
+
+        _fullE2E_spUsdcCall(abi.encodeCall(IERC4626Controller.erc4626_withdraw, (Ethereum.SUSDC, 50_000_000e6 + 1, type(uint256).max)));
+
+        assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy), proxyBalance + idle + 50_000_000e6 + 1);
+
+        assertApproxEqAbs(eth_susdc.convertToAssets(susdcBalance - eth_susdc.balanceOf(eth_spUSDCPAU_almProxy)), 50_000_000e6 + 1, 1);
+
+        assertEq(eth_spUSDCPAU_rateLimits.getCurrentRateLimit(_ethSpUsdc_cctp_toXLayerKey()), 50_000_000e6);
+
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        _fullE2E_spUsdcCall(abi.encodeCall(ICCTPController.cctp_transfer, (50_000_000e6 + 1, CCTP_DOMAIN_ID_XLAYER, 0)));
+
+        uint256 usdcSupply = eth_usdc.totalSupply();
+
+        _fullE2E_spUsdcCall(abi.encodeCall(ICCTPController.cctp_transfer, (50_000_000e6, CCTP_DOMAIN_ID_XLAYER, 0)));
+
+        assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy), proxyBalance + idle + 1);
+        assertEq(eth_usdc.totalSupply(),                     usdcSupply - 50_000_000e6);
+
+        assertEq(eth_spUSDCPAU_rateLimits.getCurrentRateLimit(_ethSpUsdc_cctp_toXLayerKey()), 0);
+
+        // The vault gets its idle balance back and the user redeems.
+        _fullE2E_spUsdcCall(abi.encodeCall(ITransferAssetController.transferAsset_transfer, (Ethereum.USDC, address(eth_spUsdc), idle)));
+
+        assertEq(eth_usdc.balanceOf(address(eth_spUsdc)),    idle);
+        assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy), proxyBalance + 1);
+
+        assertEq(eth_spUSDCPAU_rateLimits.getCurrentRateLimit(_ethSpUsdc_sparkVault_takeKey()),        type(uint256).max);
+        assertEq(eth_spUSDCPAU_rateLimits.getCurrentRateLimit(_ethSpUsdc_transferAsset_transferKey()), type(uint256).max);
+
+        vm.prank(user);
+        eth_spUsdc.redeem(shares, user, user);
+
+        assertApproxEqAbs(eth_usdc.balanceOf(user), 20_000_000e6, 1);
+
+        // The limit refills at the new 500,000,000 a day.
+        _fullE2E_skip(ChainIdUtils.Ethereum(), 1 hours);
+
+        assertEq(eth_spUSDCPAU_rateLimits.getCurrentRateLimit(_ethSpUsdc_cctp_toXLayerKey()), uint256(500_000_000e6) / 1 days * 1 hours);
+
+        // The USDC lands in the X Layer spUSDC PAU. Circle's X Layer minter allowance is below 50,000,000 on the fork,
+        // so it is topped up here; that allowance is Circle's to manage and is not part of the spell.
+        _spUsdtE2ESelectFork(ChainIdUtils.XLayer());
+
+        uint256 xlayerBalance = xlayer_usdc.balanceOf(xlayer_spUSDCPAU_almProxy);
+
+        address tokenMinter = ITokenMessengerLike(xlayer_spUSDCPAU_controller.cctp_cctp()).localMinter();
+
+        vm.prank(IFiatTokenLike(XLayer.USDC).masterMinter());
+        IFiatTokenLike(XLayer.USDC).configureMinter(tokenMinter, 50_000_000e6);
+
+        CCTPV2BridgeTesting.relayMessagesToDestination(chainData[ChainIdUtils.XLayer()].bridges[2], true);
+
+        _spUsdtE2ESelectFork(ChainIdUtils.XLayer());
+
+        assertEq(xlayer_usdc.balanceOf(xlayer_spUSDCPAU_almProxy), xlayerBalance + 50_000_000e6);
+    }
+
+    // The X Layer spUSDC PAU sends the 50,000,000 CCTP maximum back and the Ethereum spUSDC PAU returns it to sUSDC.
+    function _fullE2E_spUsdcXLayerToEthereum() internal {
+        _spUsdtE2ESelectFork(ChainIdUtils.XLayer());
+
+        uint256 proxyBalance = xlayer_usdc.balanceOf(xlayer_spUSDCPAU_almProxy);
+        uint256 usdcSupply   = xlayer_usdc.totalSupply();
+
+        assertGt(proxyBalance, 50_000_000e6);
+
+        assertEq(xlayer_spUSDCPAU_rateLimits.getCurrentRateLimit(_xlayerSpUsdc_cctp_toEthereumKey()), 50_000_000e6);
+
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        IAdministeredAgentLike(XLayer.SPARK_ADMINISTERED_AGENT).call(
+            address(xlayer_spUSDCPAU_controller),
+            abi.encodeCall(ICCTPController.cctp_transfer, (50_000_000e6 + 1, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM, 0))
+        );
+
+        vm.prank(XLayer.ALM_RELAYER_MULTISIG);
+        IAdministeredAgentLike(XLayer.SPARK_ADMINISTERED_AGENT).call(
+            address(xlayer_spUSDCPAU_controller),
+            abi.encodeCall(ICCTPController.cctp_transfer, (50_000_000e6, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM, 0))
+        );
+
+        assertEq(xlayer_usdc.balanceOf(xlayer_spUSDCPAU_almProxy), proxyBalance - 50_000_000e6);
+        assertEq(xlayer_usdc.totalSupply(),                        usdcSupply   - 50_000_000e6);
+
+        assertEq(xlayer_spUSDCPAU_rateLimits.getCurrentRateLimit(_xlayerSpUsdc_cctp_toEthereumKey()), 0);
+
+        // The limit refills at the new 500,000,000 a day.
+        _fullE2E_skip(ChainIdUtils.XLayer(), 1 hours);
+
+        assertEq(xlayer_spUSDCPAU_rateLimits.getCurrentRateLimit(_xlayerSpUsdc_cctp_toEthereumKey()), uint256(500_000_000e6) / 1 days * 1 hours);
+
+        // The USDC lands in the Ethereum spUSDC PAU and goes back into sUSDC.
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        uint256 mainnetBalance = eth_usdc.balanceOf(eth_spUSDCPAU_almProxy);
+        uint256 susdcBalance   = eth_susdc.balanceOf(eth_spUSDCPAU_almProxy);
+
+        CCTPV2BridgeTesting.relayMessagesToSource(chainData[ChainIdUtils.XLayer()].bridges[2], true);
+
+        _spUsdtE2ESelectFork(ChainIdUtils.Ethereum());
+
+        assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy), mainnetBalance + 50_000_000e6);
+
+        uint256 susdcShares = eth_susdc.previewDeposit(50_000_000e6);
+
+        _fullE2E_spUsdcCall(abi.encodeCall(IERC4626Controller.erc4626_deposit, (Ethereum.SUSDC, 50_000_000e6, susdcShares)));
+
+        assertEq(eth_usdc.balanceOf(eth_spUSDCPAU_almProxy),  mainnetBalance);
+        assertEq(eth_susdc.balanceOf(eth_spUSDCPAU_almProxy), susdcBalance + susdcShares);
+
+        // The backing still covers what the vault has out.
+        assertGe(
+            eth_susdc.convertToAssets(eth_susdc.balanceOf(eth_spUSDCPAU_almProxy)) + eth_usdc.balanceOf(eth_spUSDCPAU_almProxy),
+            eth_spUsdc.assetsOutstanding()
+        );
+    }
+
+    // The planner reaches the Ethereum spUSDC PAU through the Spark Vaults Administered Agent.
+    function _fullE2E_spUsdcCall(bytes memory data) internal {
+        _callAsAgent(
+            Ethereum.ALM_RELAYER_MULTISIG,
+            Ethereum.PLANNER_ADMINISTERED_AGENT,
+            Ethereum.SPARK_ADMINISTERED_AGENT,
+            address(eth_spUSDCPAU_controller),
+            data,
+            0
+        );
     }
 
     /**********************************************************************************************/
