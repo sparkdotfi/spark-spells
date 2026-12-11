@@ -47,6 +47,7 @@ import { Domain, DomainHelpers } from "../../../lib/xchain-helpers/src/testing/D
 import { RecordedLogs }          from "../../../lib/xchain-helpers/src/testing/utils/RecordedLogs.sol";
 
 import { CCTPV2BridgeTesting, IMessengerV2 } from "../../../lib/xchain-helpers/src/testing/bridges/CCTPV2BridgeTesting.sol";
+import { OptimismBridgeTesting }             from "../../../lib/xchain-helpers/src/testing/bridges/OptimismBridgeTesting.sol";
 
 import { ChainIdUtils } from "../../libraries/ChainIdUtils.sol";
 
@@ -2080,7 +2081,17 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
         _warpToForkBlock(ChainIdUtils.Ethereum());
 
-        _executeAllPayloadsAndBridges();
+        _executeMainnetPayload();
+
+        xlayer.selectFork();
+        _warpToForkBlock(ChainIdUtils.XLayer());
+
+        OptimismBridgeTesting.relayMessagesToDestination(chainData[ChainIdUtils.XLayer()].bridges[0], false);
+
+        mainnet.selectFork();
+
+        _relayMessageOverBridges();
+        _executeForeignPayloads();
 
         mainnet.selectFork();
         _warpToForkBlock(ChainIdUtils.Ethereum());
