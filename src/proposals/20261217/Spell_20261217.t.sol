@@ -1728,8 +1728,8 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
         // party supplied 100 USDT0 to the spUSDC and spUSDT markets on December 9, 2026 (X Layer blocks 78,060,779 and
         // 78,060,806), on top of the seed. spUSDT and spUSDC are priced at the vault's convertToAssets, with USDC taken
         // as equal to USDT0; xBTC at Chainlink BTC/USD, with xBTC taken as BTC and USDT0 as USD.
-        _assertUsdt0Market(SPUSDT_USDT0_MARKET_ID, spUsdtMarket, XLayer.SPARK_VAULT_V2_SPUSDT, 1e18, address(0),                    100_922_759_783_927);
-        _assertUsdt0Market(SPUSDC_USDT0_MARKET_ID, spUsdcMarket, XLayer.SPARK_VAULT_V2_SPUSDC, 1e8,  address(0),                    100_922_759_783_927);
+        _assertUsdt0Market(SPUSDT_USDT0_MARKET_ID, spUsdtMarket, XLayer.SPARK_VAULT_V2_SPUSDT, 1e18, address(0),                    100.922759783927e12);
+        _assertUsdt0Market(SPUSDC_USDT0_MARKET_ID, spUsdcMarket, XLayer.SPARK_VAULT_V2_SPUSDC, 1e8,  address(0),                    100.922759783927e12);
         _assertUsdt0Market(XBTC_USDT0_MARKET_ID,   xbtcMarket,   address(0),                   1,    XLAYER_CHAINLINK_BTC_USD_FEED, 1e12);
 
         bytes32 adapterId = keccak256(abi.encode("this", SPARK_BLUE_CHIP_USDT0_VAULT_ADAPTER));
