@@ -105,6 +105,12 @@ contract SparkEthereum_20261217 is SparkPayloadEthereum {
 
     uint256 internal constant SPK_BURN_AMOUNT = 203_814_464.427426847666843817e18;
 
+    constructor() {
+        PAYLOAD_ARBITRUM = 0x4089147BD31b837d9161325B38DB9793DE1f987c;
+        PAYLOAD_BASE     = 0x7cDcea5BaDdD6433f288bE318a66D87FAb6e7704;
+        PAYLOAD_XLAYER   = 0x3A70D54cdCc916A022b603C9D455b29511883987;
+    }
+
     function _postExecute() internal override {
         MainnetController legacyController = MainnetController(Ethereum.ALM_CONTROLLER);
         ILegacyRateLimits legacyRateLimits = ILegacyRateLimits(Ethereum.ALM_RATE_LIMITS);
