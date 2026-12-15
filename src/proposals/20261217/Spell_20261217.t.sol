@@ -280,7 +280,6 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     IERC4626 internal eth_susds = IERC4626(Ethereum.SUSDS);
 
     ISparkVaultLike internal eth_spUsdc = ISparkVaultLike(Ethereum.SPARK_VAULT_V2_SPUSDC);
-    ISparkVaultLike internal eth_spUsdt = ISparkVaultLike(Ethereum.SPARK_VAULT_V2_SPUSDT);
 
     IALMProxy         internal eth_legacy_almProxy   = IALMProxy(Ethereum.ALM_PROXY);
     MainnetController internal eth_legacy_controller = MainnetController(Ethereum.ALM_CONTROLLER);
@@ -295,15 +294,12 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     IRateLimits internal eth_sllPau_rateLimits    = IRateLimits(Ethereum.SLL_PAU_RATE_LIMITS);
 
     ForeignController internal arb_legacy_controller    = ForeignController(Arbitrum.ALM_CONTROLLER);
-    IRateLimits       internal arb_legacy_rateLimits    = IRateLimits(Arbitrum.ALM_RATE_LIMITS);
     ICCTPController   internal arb_sllPau_controller    = ICCTPController(Arbitrum.PAU_CONTROLLER);
-    IRateLimits       internal arb_sllPau_rateLimits    = IRateLimits(Arbitrum.PAU_RATELIMITS);
     IRateLimits       internal arb_spUSDTPAU_rateLimits = IRateLimits(Arbitrum.SPUSDT_PAU_RATE_LIMITS);
 
     ForeignController internal base_legacy_controller = ForeignController(Base.ALM_CONTROLLER);
     IRateLimits       internal base_legacy_rateLimits = IRateLimits(Base.ALM_RATE_LIMITS);
     ICCTPController   internal base_sllPau_controller = ICCTPController(Base.PAU_CONTROLLER);
-    IRateLimits       internal base_sllPau_rateLimits = IRateLimits(Base.PAU_RATE_LIMITS);
 
     ForeignController internal xlayer_legacy_controller = ForeignController(XLayer.SPUSDT_ALM_CONTROLLER);
     IRateLimits       internal xlayer_legacy_rateLimits = IRateLimits(XLayer.SPUSDT_ALM_RATE_LIMITS);

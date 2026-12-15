@@ -13,13 +13,8 @@ library DealUtils {
     uint256 internal constant MAINNET   = 1;
     uint256 internal constant OPTIMISM  = 10;
     uint256 internal constant GNOSIS    = 100;
-    uint256 internal constant POLYGON   = 137;
-    uint256 internal constant FANTOM    = 250;
-    uint256 internal constant METIS     = 1088;
     uint256 internal constant BASE      = 8453;
     uint256 internal constant ARBITRUM  = 42161;
-    uint256 internal constant AVALANCHE = 43114;
-    uint256 internal constant HARMONY   = 1666600000;
     uint256 internal constant ROBINHOOD = 4663;
 
     address internal constant USDC_MAINNET = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;

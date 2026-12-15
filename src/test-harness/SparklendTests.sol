@@ -11,11 +11,6 @@ import { Ethereum }  from "spark-address-registry/Ethereum.sol";
 import { Gnosis }    from "spark-address-registry/Gnosis.sol";
 import { SparkLend } from "spark-address-registry/SparkLend.sol";
 
-import {
-    IPoolAddressesProvider,
-    RateTargetKinkInterestRateStrategy
-} from "sparklend-advanced/src/RateTargetKinkInterestRateStrategy.sol";
-
 import { ISparkLendFreezerMom } from "sparklend-freezer/interfaces/ISparkLendFreezerMom.sol";
 
 import { ICapAutomator } from "sparklend-cap-automator/interfaces/ICapAutomator.sol";
@@ -46,13 +41,9 @@ import { Domain, DomainHelpers } from "xchain-helpers/testing/Domain.sol";
 
 import {
     IAuthorityLike,
-    ICustomIRMLike,
     IExecutableLike,
     IOracleLike,
-    IProxyLike,
-    IRateSourceLike,
-    ITargetBaseIRMLike,
-    ITargetKinkIRMLike
+    IProxyLike
 } from "../interfaces/Interfaces.sol";
 
 import { ChainIdUtils } from "../libraries/ChainIdUtils.sol";
@@ -80,65 +71,6 @@ abstract contract SparklendTests is SpellRunner {
         uint256 baseVariableBorrowRate;
         uint256 variableRateSlope1;
         uint256 variableRateSlope2;
-    }
-
-    struct RateTargetBaseIRMParams {
-        address irm;
-        uint256 baseRateSpread;
-        uint256 variableRateSlope1;
-        uint256 variableRateSlope2;
-        uint256 optimalUsageRatio;
-    }
-
-    struct RateTargetKinkIRMParams {
-        address irm;
-        uint256 baseRate;
-        int256  variableRateSlope1Spread;
-        uint256 variableRateSlope2;
-        uint256 optimalUsageRatio;
-    }
-
-    struct SparkLendAssetOnboardingParams {
-        // General
-        string  symbol;
-        address tokenAddress;
-        address oracleAddress;
-        bool    collateralEnabled;
-
-        // IRM Params
-        uint256 optimalUsageRatio;
-        uint256 baseVariableBorrowRate;
-        uint256 variableRateSlope1;
-        uint256 variableRateSlope2;
-
-        // Borrowing configuration
-        bool borrowEnabled;
-        bool stableBorrowEnabled;
-        bool isolationBorrowEnabled;
-        bool siloedBorrowEnabled;
-        bool flashloanEnabled;
-
-        // Reserve configuration
-        uint256 ltv;
-        uint256 liquidationThreshold;
-        uint256 liquidationBonus;
-        uint256 reserveFactor;
-
-        // Supply and borrow caps
-        uint48 supplyCap;
-        uint48 supplyCapMax;
-        uint48 supplyCapGap;
-        uint48 supplyCapTtl;
-        uint48 borrowCap;
-        uint48 borrowCapMax;
-        uint48 borrowCapGap;
-        uint48 borrowCapTtl;
-
-        // Isolation and emode configurations
-        bool    isolationMode;
-        uint256 isolationModeDebtCeiling;
-        uint256 liquidationProtocolFee;
-        uint256 emodeCategory;
     }
 
     struct SparkLendContext {
@@ -418,65 +350,6 @@ abstract contract SparklendTests is SpellRunner {
         }
     }
 
-    function _testIRMChanges(
-        address asset,
-        uint256 oldOptimal,
-        uint256 oldBase,
-        uint256 oldSlope1,
-        uint256 oldSlope2,
-        uint256 newOptimal,
-        uint256 newBase,
-        uint256 newSlope1,
-        uint256 newSlope2
-    ) internal {
-        // TODO: MDL, not writing to config, so we don't need a clone.
-        ReserveConfig[] memory allConfigsBefore = _createConfigurationSnapshot("", _getSparkLendContext().pool);
-        ReserveConfig   memory config           = _findReserveConfig(allConfigsBefore, asset);
-
-        IDefaultInterestRateStrategy prevIRM = IDefaultInterestRateStrategy(config.interestRateStrategy);
-
-        _validateInterestRateStrategy(
-            address(prevIRM),
-            address(prevIRM),
-            InterestStrategyValues({
-                addressesProvider:             address(prevIRM.ADDRESSES_PROVIDER()),
-                optimalUsageRatio:             oldOptimal,
-                optimalStableToTotalDebtRatio: prevIRM.OPTIMAL_STABLE_TO_TOTAL_DEBT_RATIO(),
-                baseStableBorrowRate:          oldSlope1,
-                stableRateSlope1:              prevIRM.getStableRateSlope1(),
-                stableRateSlope2:              prevIRM.getStableRateSlope2(),
-                baseVariableBorrowRate:        oldBase,
-                variableRateSlope1:            oldSlope1,
-                variableRateSlope2:            oldSlope2
-            })
-        );
-
-        _executeAllPayloadsAndBridges();
-
-        // TODO: MDL, not writing to config, so we don't need a clone.
-        address newIRM = _findReserveConfig(
-            _createConfigurationSnapshot("", _getSparkLendContext().pool), asset
-        ).interestRateStrategy;
-
-        assertNotEq(newIRM, address(prevIRM));
-
-        _validateInterestRateStrategy(
-            newIRM,
-            newIRM,
-            InterestStrategyValues({
-                addressesProvider:             address(prevIRM.ADDRESSES_PROVIDER()),
-                optimalUsageRatio:             newOptimal,
-                optimalStableToTotalDebtRatio: prevIRM.OPTIMAL_STABLE_TO_TOTAL_DEBT_RATIO(),
-                baseStableBorrowRate:          newSlope1,
-                stableRateSlope1:              prevIRM.getStableRateSlope1(),
-                stableRateSlope2:              prevIRM.getStableRateSlope2(),
-                baseVariableBorrowRate:        newBase,
-                variableRateSlope1:            newSlope1,
-                variableRateSlope2:            newSlope2
-            })
-        );
-    }
-
     /**
      * @dev generates the diff between two reports
      */
@@ -695,228 +568,6 @@ abstract contract SparklendTests is SpellRunner {
 
         vm.prank(makeAddr("randomUser"));
         IExecutableLike(spell).execute();
-    }
-
-    function _testAssetOnboardings(SparkLendAssetOnboardingParams[] memory collaterals) internal {
-        SparkLendContext memory ctx              = _getSparkLendContext();
-        ReserveConfig[]  memory allConfigsBefore = _createConfigurationSnapshot("", ctx.pool);
-
-        uint256 startingReserveLength = allConfigsBefore.length;
-
-        _executeAllPayloadsAndBridges();
-
-        ReserveConfig[] memory allConfigsAfter = _createConfigurationSnapshot("", ctx.pool);
-
-        assertEq(allConfigsAfter.length, startingReserveLength + collaterals.length);
-
-        for (uint256 i = 0; i < collaterals.length; ++i) {
-            _testAssetOnboarding(allConfigsAfter, collaterals[i]);
-        }
-    }
-
-    function _testAssetOnboarding(
-        ReserveConfig[]                memory allReserveConfigs,
-        SparkLendAssetOnboardingParams memory params
-    )
-        internal view
-    {
-        SparkLendContext memory ctx = _getSparkLendContext();
-
-        // TODO: MDL, not writing to config, so we don't need a clone.
-        address irm = _findReserveConfigBySymbol(allReserveConfigs, params.symbol).interestRateStrategy;
-
-        ReserveConfig memory reserveConfig = ReserveConfig({
-            symbol:                   params.symbol,
-            underlying:               params.tokenAddress,
-            aToken:                   address(0),  // Mock, as they don't get validated, because of the "dynamic" deployment on proposal execution
-            variableDebtToken:        address(0),  // Mock, as they don't get validated, because of the "dynamic" deployment on proposal execution
-            stableDebtToken:          address(0),  // Mock, as they don't get validated, because of the "dynamic" deployment on proposal execution
-            decimals:                 IERC20(params.tokenAddress).decimals(),
-            ltv:                      params.ltv,
-            liquidationThreshold:     params.liquidationThreshold,
-            liquidationBonus:         params.liquidationBonus,
-            liquidationProtocolFee:   params.liquidationProtocolFee,
-            reserveFactor:            params.reserveFactor,
-            usageAsCollateralEnabled: params.collateralEnabled,
-            borrowingEnabled:         params.borrowEnabled,
-            interestRateStrategy:     irm,
-            stableBorrowRateEnabled:  false,
-            isPaused:                 false,
-            isActive:                 true,
-            isFrozen:                 false,
-            isSiloed:                 params.siloedBorrowEnabled,
-            isBorrowableInIsolation:  params.isolationBorrowEnabled,
-            isFlashloanable:          params.flashloanEnabled,
-            supplyCap:                params.supplyCap,
-            borrowCap:                params.borrowCap,
-            debtCeiling:              params.isolationModeDebtCeiling,
-            eModeCategory:            params.emodeCategory
-        });
-
-        InterestStrategyValues memory irmParams = InterestStrategyValues({
-            addressesProvider:             address(ctx.poolAddressesProvider),
-            optimalUsageRatio:             params.optimalUsageRatio,
-            optimalStableToTotalDebtRatio: 0,
-            baseStableBorrowRate:          params.variableRateSlope1,
-            stableRateSlope1:              0,
-            stableRateSlope2:              0,
-            baseVariableBorrowRate:        params.baseVariableBorrowRate,
-            variableRateSlope1:            params.variableRateSlope1,
-            variableRateSlope2:            params.variableRateSlope2
-        });
-
-        _validateReserveConfig(reserveConfig, allReserveConfigs);
-        _validateInterestRateStrategy(irm, irm, irmParams);
-
-        _assertSupplyCapConfig({
-            asset:            params.tokenAddress,
-            max:              params.supplyCapMax,
-            gap:              params.supplyCapGap,
-            increaseCooldown: params.supplyCapTtl
-        });
-
-        _assertBorrowCapConfig({
-            asset:            params.tokenAddress,
-            max:              params.borrowCapMax,
-            gap:              params.borrowCapGap,
-            increaseCooldown: params.borrowCapTtl
-        });
-
-        require(
-            ctx.priceOracle.getSourceOfAsset(params.tokenAddress) == params.oracleAddress,
-            "_validateAssetSourceOnOracle() : INVALID_PRICE_SOURCE"
-        );
-    }
-
-    function _testRateTargetBaseIRMUpdate(
-        string                  memory symbol,
-        RateTargetBaseIRMParams memory oldParams,
-        RateTargetBaseIRMParams memory newParams
-    )
-        internal
-    {
-        SparkLendContext memory ctx = _getSparkLendContext();
-
-        // Rate source should be the same
-        assertEq(ICustomIRMLike(newParams.irm).RATE_SOURCE(), ICustomIRMLike(oldParams.irm).RATE_SOURCE());
-
-        uint256 ssrRate = uint256(IRateSourceLike(ICustomIRMLike(newParams.irm).RATE_SOURCE()).getAPR());
-
-        // TODO: MDL, not writing to config, so we don't need a clone.
-        ReserveConfig memory configBefore = _findReserveConfigBySymbol(_createConfigurationSnapshot("", ctx.pool), symbol);
-
-        _validateInterestRateStrategy(
-            configBefore.interestRateStrategy,
-            oldParams.irm,
-            InterestStrategyValues({
-                addressesProvider:             address(ctx.poolAddressesProvider),
-                optimalUsageRatio:             oldParams.optimalUsageRatio,
-                optimalStableToTotalDebtRatio: 0,
-                baseStableBorrowRate:          oldParams.variableRateSlope1,
-                stableRateSlope1:              0,
-                stableRateSlope2:              0,
-                baseVariableBorrowRate:        ssrRate + oldParams.baseRateSpread,
-                variableRateSlope1:            oldParams.variableRateSlope1,
-                variableRateSlope2:            oldParams.variableRateSlope2
-            })
-        );
-
-        assertEq(ITargetBaseIRMLike(configBefore.interestRateStrategy).getBaseVariableBorrowRateSpread(), oldParams.baseRateSpread);
-
-        _executeAllPayloadsAndBridges();
-
-        // TODO: MDL, not writing to config, so we don't need a clone.
-        ReserveConfig memory configAfter = _findReserveConfigBySymbol(_createConfigurationSnapshot("", ctx.pool), symbol);
-
-        _validateInterestRateStrategy(
-            configAfter.interestRateStrategy,
-            newParams.irm,
-            InterestStrategyValues({
-                addressesProvider:             address(ctx.poolAddressesProvider),
-                optimalUsageRatio:             newParams.optimalUsageRatio,
-                optimalStableToTotalDebtRatio: 0,
-                baseStableBorrowRate:          newParams.variableRateSlope1,
-                stableRateSlope1:              0,
-                stableRateSlope2:              0,
-                baseVariableBorrowRate:        ssrRate + newParams.baseRateSpread,
-                variableRateSlope1:            newParams.variableRateSlope1,
-                variableRateSlope2:            newParams.variableRateSlope2
-            })
-        );
-
-        assertEq(ITargetBaseIRMLike(configAfter.interestRateStrategy).getBaseVariableBorrowRateSpread(), newParams.baseRateSpread);
-    }
-
-    function _testRateTargetKinkIRMUpdate(
-        string                  memory symbol,
-        RateTargetKinkIRMParams memory oldParams,
-        RateTargetKinkIRMParams memory newParams
-    )
-        internal
-    {
-        SparkLendContext memory ctx = _getSparkLendContext();
-
-        // Rate source should be the same
-        assertEq(ICustomIRMLike(newParams.irm).RATE_SOURCE(), ICustomIRMLike(oldParams.irm).RATE_SOURCE());
-
-        uint256 ssrRateDecimals = IRateSourceLike(ICustomIRMLike(newParams.irm).RATE_SOURCE()).decimals();
-
-        int256 ssrRate = IRateSourceLike(ICustomIRMLike(newParams.irm).RATE_SOURCE()).getAPR() * int256(10 ** (27 - ssrRateDecimals));
-
-        // TODO: MDL, not writing to config, so we don't need a clone.
-        ReserveConfig memory configBefore = _findReserveConfigBySymbol(_createConfigurationSnapshot("", ctx.pool), symbol);
-
-        _validateInterestRateStrategy(
-            configBefore.interestRateStrategy,
-            oldParams.irm,
-            InterestStrategyValues({
-                addressesProvider:             address(ctx.poolAddressesProvider),
-                optimalUsageRatio:             oldParams.optimalUsageRatio,
-                optimalStableToTotalDebtRatio: 0,
-                baseStableBorrowRate:          uint256(ssrRate + oldParams.variableRateSlope1Spread),
-                stableRateSlope1:              0,
-                stableRateSlope2:              0,
-                baseVariableBorrowRate:        oldParams.baseRate,
-                variableRateSlope1:            uint256(ssrRate + oldParams.variableRateSlope1Spread),
-                variableRateSlope2:            oldParams.variableRateSlope2
-            })
-        );
-
-        assertEq(uint256(ITargetKinkIRMLike(configBefore.interestRateStrategy).getVariableRateSlope1Spread()), uint256(oldParams.variableRateSlope1Spread));
-
-        _executeAllPayloadsAndBridges();
-
-        // TODO: MDL, not writing to config, so we don't need a clone.
-        ReserveConfig memory configAfter = _findReserveConfigBySymbol(_createConfigurationSnapshot("", ctx.pool), symbol);
-
-        _validateInterestRateStrategy(
-            configAfter.interestRateStrategy,
-            newParams.irm,
-            InterestStrategyValues({
-                addressesProvider:             address(ctx.poolAddressesProvider),
-                optimalUsageRatio:             newParams.optimalUsageRatio,
-                optimalStableToTotalDebtRatio: 0,
-                baseStableBorrowRate:          uint256(ssrRate + newParams.variableRateSlope1Spread),
-                stableRateSlope1:              0,
-                stableRateSlope2:              0,
-                baseVariableBorrowRate:        newParams.baseRate,
-                variableRateSlope1:            uint256(ssrRate + newParams.variableRateSlope1Spread),
-                variableRateSlope2:            newParams.variableRateSlope2
-            })
-        );
-
-        assertEq(uint256(ITargetKinkIRMLike(configAfter.interestRateStrategy).getVariableRateSlope1Spread()), uint256(newParams.variableRateSlope1Spread));
-
-        address expectedIRM = address(new RateTargetKinkInterestRateStrategy(
-            IPoolAddressesProvider(address(ctx.poolAddressesProvider)),
-            ICustomIRMLike(newParams.irm).RATE_SOURCE(),
-            newParams.optimalUsageRatio,
-            newParams.baseRate,
-            newParams.variableRateSlope1Spread,
-            newParams.variableRateSlope2
-        ));
-
-        _assertBytecodeMatches(expectedIRM, newParams.irm);
     }
 
     /**
@@ -1848,40 +1499,6 @@ abstract contract SparklendTests is SpellRunner {
         assertEq(increaseCooldown_, increaseCooldown);
     }
 
-    // TODO: This should probably be simplified with assembly, too much boilerplate.
-    // TODO: MDL, might not even need this as callers of `_findReserveConfig` and `_findReserveConfigBySymbol` do not
-    //       modify the config, and even if they did, it should be their responsibility to clone the config.
-    function _clone(ReserveConfig memory config) internal pure returns (ReserveConfig memory) {
-        return
-            ReserveConfig({
-                symbol: config.symbol,
-                underlying: config.underlying,
-                aToken: config.aToken,
-                stableDebtToken: config.stableDebtToken,
-                variableDebtToken: config.variableDebtToken,
-                decimals: config.decimals,
-                ltv: config.ltv,
-                liquidationThreshold: config.liquidationThreshold,
-                liquidationBonus: config.liquidationBonus,
-                liquidationProtocolFee: config.liquidationProtocolFee,
-                reserveFactor: config.reserveFactor,
-                usageAsCollateralEnabled: config.usageAsCollateralEnabled,
-                borrowingEnabled: config.borrowingEnabled,
-                interestRateStrategy: config.interestRateStrategy,
-                stableBorrowRateEnabled: config.stableBorrowRateEnabled,
-                isPaused: config.isPaused,
-                isActive: config.isActive,
-                isFrozen: config.isFrozen,
-                isSiloed: config.isSiloed,
-                isBorrowableInIsolation: config.isBorrowableInIsolation,
-                isFlashloanable: config.isFlashloanable,
-                supplyCap: config.supplyCap,
-                borrowCap: config.borrowCap,
-                debtCeiling: config.debtCeiling,
-                eModeCategory: config.eModeCategory
-            });
-    }
-
     function _getImplementation(address admin, address proxy) internal returns (address) {
         // TODO: MDL, very odd that this query requires a prank.
         vm.prank(admin);
@@ -1910,30 +1527,6 @@ abstract contract SparklendTests is SpellRunner {
 
     function _getSparkLendContext() internal view returns (SparkLendContext memory) {
         return _getSparkLendContext(block.chainid);
-    }
-
-    function _findReserveConfig(
-        ReserveConfig[] memory configs,
-        address                underlying
-    ) internal pure returns (ReserveConfig memory) {
-        for (uint256 i = 0; i < configs.length; ++i) {
-            // Important to clone the struct, to avoid unexpected side effect if modifying the returned config
-            if (configs[i].underlying == underlying) return _clone(configs[i]);
-        }
-
-        revert("RESERVE_CONFIG_NOT_FOUND");
-    }
-
-    function _findReserveConfigBySymbol(
-        ReserveConfig[] memory configs,
-        string          memory symbolOfUnderlying
-    ) internal pure returns (ReserveConfig memory) {
-        for (uint256 i = 0; i < configs.length; ++i) {
-            // Important to clone the struct, to avoid unexpected side effect if modifying the returned config
-            if (_isEqual(configs[i].symbol, symbolOfUnderlying)) return _clone(configs[i]);
-        }
-
-        revert("RESERVE_CONFIG_NOT_FOUND");
     }
 
     function _validateInterestRateStrategy(
@@ -2020,113 +1613,6 @@ abstract contract SparklendTests is SpellRunner {
                 string.concat("Non-zero eMode price source category: ", vm.toString(i))
             );
         }
-    }
-
-    function _validateReserveConfig(
-        ReserveConfig   memory expectedConfig,
-        ReserveConfig[] memory allConfigs
-    ) internal pure {
-        // TODO: MDL, not writing to config, so we don't need a clone.
-        ReserveConfig memory config = _findReserveConfig(allConfigs, expectedConfig.underlying);
-
-        require(
-            _isEqual(config.symbol, expectedConfig.symbol),
-            "_validateConfigsInAave() : INVALID_SYMBOL"
-        );
-
-        require(
-            config.underlying == expectedConfig.underlying,
-            "_validateConfigsInAave() : INVALID_UNDERLYING"
-        );
-
-        require(config.decimals == expectedConfig.decimals, "_validateConfigsInAave: INVALID_DECIMALS");
-
-        require(config.ltv == expectedConfig.ltv, "_validateConfigsInAave: INVALID_LTV");
-
-        require(
-            config.liquidationThreshold == expectedConfig.liquidationThreshold,
-            "_validateConfigsInAave: INVALID_LIQ_THRESHOLD"
-        );
-
-        require(
-            config.liquidationBonus == expectedConfig.liquidationBonus,
-            "_validateConfigsInAave: INVALID_LIQ_BONUS"
-        );
-
-        require(
-            config.liquidationProtocolFee == expectedConfig.liquidationProtocolFee,
-            "_validateConfigsInAave: INVALID_LIQUIDATION_PROTOCOL_FEE"
-        );
-
-        require(
-            config.reserveFactor == expectedConfig.reserveFactor,
-            "_validateConfigsInAave: INVALID_RESERVE_FACTOR"
-        );
-
-        require(
-            config.usageAsCollateralEnabled == expectedConfig.usageAsCollateralEnabled,
-            "_validateConfigsInAave: INVALID_USAGE_AS_COLLATERAL"
-        );
-
-        require(
-            config.borrowingEnabled == expectedConfig.borrowingEnabled,
-            "_validateConfigsInAave: INVALID_BORROWING_ENABLED"
-        );
-
-        require(
-            config.stableBorrowRateEnabled == expectedConfig.stableBorrowRateEnabled,
-            "_validateConfigsInAave: INVALID_STABLE_BORROW_ENABLED"
-        );
-
-        require(
-            config.isActive == expectedConfig.isActive,
-            "_validateConfigsInAave: INVALID_IS_ACTIVE"
-        );
-
-        require(
-            config.isFrozen == expectedConfig.isFrozen,
-            "_validateConfigsInAave: INVALID_IS_FROZEN"
-        );
-
-        require(
-            config.isSiloed == expectedConfig.isSiloed,
-            "_validateConfigsInAave: INVALID_IS_SILOED"
-        );
-
-        require(
-            config.isBorrowableInIsolation == expectedConfig.isBorrowableInIsolation,
-            "_validateConfigsInAave: INVALID_IS_BORROWABLE_IN_ISOLATION"
-        );
-
-        require(
-            config.isFlashloanable == expectedConfig.isFlashloanable,
-            "_validateConfigsInAave: INVALID_IS_FLASHLOANABLE"
-        );
-
-        require(
-            config.supplyCap == expectedConfig.supplyCap,
-            "_validateConfigsInAave: INVALID_SUPPLY_CAP"
-        );
-
-        require(
-            config.borrowCap == expectedConfig.borrowCap,
-            "_validateConfigsInAave: INVALID_BORROW_CAP"
-        );
-
-        require(
-            config.debtCeiling == expectedConfig.debtCeiling,
-            "_validateConfigsInAave: INVALID_DEBT_CEILING"
-        );
-
-        require(
-            config.eModeCategory == expectedConfig.eModeCategory,
-            "_validateConfigsInAave: INVALID_EMODE_CATEGORY"
-        );
-
-        require(
-            config.interestRateStrategy == expectedConfig.interestRateStrategy,
-            "_validateConfigsInAave: INVALID_INTEREST_RATE_STRATEGY"
-        );
     }
 
     /**
@@ -2273,36 +1759,6 @@ abstract contract SparklendTests is SpellRunner {
         amountToProtocol = bonusCollateral * collateral.liquidationProtocolFee / 100_00;
     }
 
-    function _rpow(uint256 x, uint256 n, uint256 b) internal pure returns (uint256 z) {
-        assembly {
-            switch x case 0 {switch n case 0 {z := b} default {z := 0}}
-            default {
-                switch mod(n, 2) case 0 { z := b } default { z := x }
-                let half := div(b, 2)  // for rounding.
-                for { n := div(n, 2) } n { n := div(n,2) } {
-                    let xx := mul(x, x)
-                    if iszero(eq(div(xx, x), x)) { revert(0,0) }
-                    let xxRound := add(xx, half)
-                    if lt(xxRound, xx) { revert(0,0) }
-                    x := div(xxRound, b)
-                    if mod(n,2) {
-                        let zx := mul(z, x)
-                        if and(iszero(iszero(x)), iszero(eq(div(zx, x), z))) { revert(0,0) }
-                        let zxRound := add(zx, half)
-                        if lt(zxRound, zx) { revert(0,0) }
-                        z := div(zxRound, b)
-                    }
-                }
-            }
-        }
-    }
-
-    function _getAPY(uint256 apr) internal pure returns (uint256) {
-        uint256 rate = apr / 365 days + 1e27;
-
-        return _rpow(rate, 365 days, 1e27) - 1e27;
-    }
-
     function _formattedAmount(uint256 amount, uint256 decimals) internal pure returns (string memory) {
         return string(abi.encodePacked(
             vm.toString(amount / 10 ** decimals),
@@ -2388,78 +1844,11 @@ abstract contract SparklendTests is SpellRunner {
         localConfig.isFlashloanable = configuration.getFlashLoanEnabled();
     }
 
-    function _logReserveConfig(ReserveConfig memory config) internal pure {
-        console.log("Symbol ", config.symbol);
-        console.log("Underlying address ", config.underlying);
-        console.log("AToken address ", config.aToken);
-        console.log("Stable debt token address ", config.stableDebtToken);
-        console.log("Variable debt token address ", config.variableDebtToken);
-        console.log("Decimals ", config.decimals);
-        console.log("LTV ", config.ltv);
-        console.log("Liquidation Threshold ", config.liquidationThreshold);
-        console.log("Liquidation Bonus ", config.liquidationBonus);
-        console.log("Liquidation protocol fee ", config.liquidationProtocolFee);
-        console.log("Reserve Factor ", config.reserveFactor);
-        console.log("Usage as collateral enabled ", (config.usageAsCollateralEnabled) ? "Yes" : "No");
-        console.log("Borrowing enabled ", (config.borrowingEnabled) ? "Yes" : "No");
-        console.log("Stable borrow rate enabled ", (config.stableBorrowRateEnabled) ? "Yes" : "No");
-        console.log("Supply cap ", config.supplyCap);
-        console.log("Borrow cap ", config.borrowCap);
-        console.log("Debt ceiling ", config.debtCeiling);
-        console.log("eMode category ", config.eModeCategory);
-        console.log("Interest rate strategy ", config.interestRateStrategy);
-        console.log("Is active ", (config.isActive) ? "Yes" : "No");
-        console.log("Is frozen ", (config.isFrozen) ? "Yes" : "No");
-        console.log("Is siloed ", (config.isSiloed) ? "Yes" : "No");
-        console.log("Is borrowable in isolation ", (config.isBorrowableInIsolation) ? "Yes" : "No");
-        console.log("Is flashloanable ", (config.isFlashloanable) ? "Yes" : "No");
-        console.log("-----");
-        console.log("-----");
-    }
-
     function _requireNoReservesConfigsChangesApartNewListings(
         ReserveConfig[] memory allConfigsBefore,
         ReserveConfig[] memory allConfigsAfter
     ) internal pure {
         for (uint256 i = 0; i < allConfigsBefore.length; ++i) {
-            _requireNoChangeInConfigs(allConfigsBefore[i], allConfigsAfter[i]);
-        }
-    }
-
-    function _requireNoReservesConfigsChangesApartFrom(
-        ReserveConfig[] memory allConfigsBefore,
-        ReserveConfig[] memory allConfigsAfter,
-        address                assetChangedUnderlying
-    ) internal pure {
-        require(allConfigsBefore.length == allConfigsAfter.length, "A_UNEXPECTED_NEW_LISTING_HAPPENED");
-
-        for (uint256 i = 0; i < allConfigsBefore.length; ++i) {
-            if (assetChangedUnderlying == allConfigsBefore[i].underlying) continue;
-
-            _requireNoChangeInConfigs(allConfigsBefore[i], allConfigsAfter[i]);
-        }
-    }
-
-    /// @dev Version in batch, useful when multiple asset changes are expected
-    function _requireNoReservesConfigsChangesApartFrom(
-        ReserveConfig[] memory allConfigsBefore,
-        ReserveConfig[] memory allConfigsAfter,
-        address[]       memory assetChangedUnderlying
-    ) internal pure {
-        require(allConfigsBefore.length == allConfigsAfter.length, "A_UNEXPECTED_NEW_LISTING_HAPPENED");
-
-        for (uint256 i = 0; i < allConfigsBefore.length; ++i) {
-            bool isAssetExpectedToChange;
-
-            for (uint256 j = 0; j < assetChangedUnderlying.length; ++j) {
-                if (assetChangedUnderlying[j] != allConfigsBefore[i].underlying) continue;
-
-                isAssetExpectedToChange = true;
-                break;
-            }
-
-            if (isAssetExpectedToChange) continue;
-
             _requireNoChangeInConfigs(allConfigsBefore[i], allConfigsAfter[i]);
         }
     }
@@ -2638,47 +2027,6 @@ abstract contract SparklendTests is SpellRunner {
             IOracleLike(oracle.getSourceOfAsset(asset)).decimals() == 8,
             "_validateAssetSourceOnOracle() : INVALID_PRICE_SOURCE_DECIMALS"
         );
-    }
-
-    function _validateAssetsOnEmodeCategory(
-        uint256                category,
-        ReserveConfig[] memory assetsConfigs,
-        string[]        memory expectedAssets
-    ) internal pure {
-        string[] memory assetsInCategory = new string[](assetsConfigs.length);
-
-        uint256 countCategory;
-        for (uint256 i = 0; i < assetsConfigs.length; ++i) {
-            if (assetsConfigs[i].eModeCategory != category) continue;
-
-            assetsInCategory[countCategory] = assetsConfigs[i].symbol;
-
-            require(
-                _isEqual(assetsInCategory[countCategory], expectedAssets[countCategory]),
-                "_getAssetOnEmodeCategory(): INCONSISTENT_ASSETS"
-            );
-
-            ++countCategory;
-
-            if (countCategory > expectedAssets.length) {
-                revert("_getAssetOnEmodeCategory(): MORE_ASSETS_IN_CATEGORY_THAN_EXPECTED");
-            }
-        }
-
-        if (countCategory < expectedAssets.length) {
-            revert("_getAssetOnEmodeCategory(): LESS_ASSETS_IN_CATEGORY_THAN_EXPECTED");
-        }
-    }
-
-    function _isInUint256Array(
-        uint256[] memory haystack,
-        uint256          needle
-    ) internal pure returns (bool) {
-        for (uint256 i = 0; i < haystack.length; ++i) {
-            if (haystack[i] == needle) return true;
-        }
-
-        return false;
     }
 
     function _isInAddressArray(

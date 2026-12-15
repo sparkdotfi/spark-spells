@@ -4,8 +4,6 @@ pragma solidity >=0.7.5 <0.9.0;
 
 import { IERC20 } from "forge-std/interfaces/IERC20.sol";
 
-import { Id } from "metamorpho/interfaces/IMetaMorpho.sol";
-
 import { PoolId }  from "spark-alm-controller/lib/uniswap-v4-core/src/types/PoolId.sol";
 import { PoolKey } from "spark-alm-controller/lib/uniswap-v4-core/src/types/PoolKey.sol";
 
@@ -165,41 +163,9 @@ interface IAuthorityLike {
 
 }
 
-interface ICustomIRMLike {
-
-    function RATE_SOURCE() external view returns (address);
-
-    function getBaseVariableBorrowRateSpread() external view returns (uint256);
-
-}
-
 interface IExecutableLike {
 
     function execute() external;
-
-}
-
-interface IMorphoLike {
-
-    struct Position {
-        uint256 supplyShares;
-        uint128 borrowShares;
-        uint128 collateral;
-    }
-
-    function position(Id id, address user) external view returns (Position memory p);
-
-    function market(Id id)
-        external
-        view
-        returns (
-            uint128 totalSupplyAssets,
-            uint128 totalSupplyShares,
-            uint128 totalBorrowAssets,
-            uint128 totalBorrowShares,
-            uint128 lastUpdate,
-            uint128 fee
-        );
 
 }
 
@@ -210,69 +176,9 @@ interface IMorphoOracleFactoryLike {
 
 }
 
-interface IMorphoVaultLike {
-
-    function acceptGuardian() external;
-
-    function curator() external returns (address);
-
-    function guardian() external returns (address);
-
-    function timelock() external returns (uint256);
-
-    function isAllocator(address) external returns (bool);
-
-    function setCurator(address newCurator) external;
-
-    function submitGuardian(address newGuardian) external;
-
-    function setIsAllocator(address newAllocator, bool newIsAllocator) external;
-
-    function submitTimelock(uint256 newTimelock) external;
-}
-
-interface IPendleLinearDiscountOracleLike {
-
-    function baseDiscountPerYear() external view returns (uint256);
-
-    function decimals() external view returns (uint256);
-
-    function getDiscount(uint256 timeLeft) external view returns (uint256);
-
-    function maturity() external view returns (uint256);
-
-    function PT() external view returns (address);
-
-    function latestRoundData()
-        external
-        view
-        returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound);
-
-}
-
-interface IRateSourceLike {
-
-    function getAPR() external view returns (int256);
-
-    function decimals() external view returns (uint256);
-
-}
-
 interface ISparkProxyLike {
 
     function wards(address) external view returns (uint256);
-
-}
-
-interface ITargetBaseIRMLike {
-
-    function getBaseVariableBorrowRateSpread() external view returns (uint256);
-
-}
-
-interface ITargetKinkIRMLike {
-
-    function getVariableRateSlope1Spread() external view returns (uint256);
 
 }
 
@@ -335,14 +241,6 @@ interface IFarmLike {
     function rewardsToken() external view returns (address);
 
     function stakingToken() external view returns (address);
-
-}
-
-interface ISSRedemptionLike {
-
-    function calculateUsdcOut(uint256 ustbAmount) external view returns (uint256 usdcOutAmount, uint256 usdPerUstbChainlinkRaw);
-
-    function calculateUstbIn(uint256 usdcOutAmount) external view returns (uint256 ustbInAmount, uint256 usdPerUstbChainlinkRaw);
 
 }
 
@@ -421,20 +319,6 @@ interface IMorphoVaultV2FactoryLike {
 interface IMorphoMarketV1AdapterV2FactoryLike {
 
     function isMorphoMarketV1AdapterV2(address account) external view returns (bool);
-
-}
-
-interface IMorphoMarketV1AdapterV2Like {
-
-    function asset() external view returns (address);
-    function adaptiveCurveIrm() external view returns (address);
-    function burnShares(bytes32 marketId) external;
-    function factory() external view returns (address);
-    function morpho() external view returns (address);
-    function marketIds(uint256 index) external view returns (bytes32);
-    function marketIdsLength() external view returns (uint256);
-    function parentVault() external view returns (address);
-    function timelock(bytes4 selector) external view returns (uint256);
 
 }
 

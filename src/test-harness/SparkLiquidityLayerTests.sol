@@ -13,9 +13,7 @@ import { ISparkVaultController }    from "diamond-pau/src/facets/spark-vault/ISp
 import { ISwapAssetController }     from "diamond-pau/src/facets/swap-asset/ISwapAssetController.sol";
 import { ITransferAssetController } from "diamond-pau/src/facets/transfer-asset/ITransferAssetController.sol";
 
-import { IMetaMorpho, MarketParams, Id } from "metamorpho/interfaces/IMetaMorpho.sol";
-
-import { MarketParamsLib } from "morpho-blue/src/libraries/MarketParamsLib.sol";
+import { IMetaMorpho } from "metamorpho/interfaces/IMetaMorpho.sol";
 
 import { IERC20Metadata }    from "openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import { IERC20, SafeERC20 } from "openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol";
@@ -59,10 +57,8 @@ import { RecordedLogs }          from "xchain-helpers/testing/utils/RecordedLogs
 
 import { ICurvePoolLike, ISparkVaultV2Like } from "../interfaces/Interfaces.sol";
 
-import { ChainIdUtils }  from "../libraries/ChainIdUtils.sol";
-import { DealUtils }     from "../libraries/DealUtils.sol";
-import { MorphoHelpers } from "../libraries/MorphoHelpers.sol";
-import { SLLHelpers }    from "../libraries/SLLHelpers.sol";
+import { ChainIdUtils } from "../libraries/ChainIdUtils.sol";
+import { DealUtils }    from "../libraries/DealUtils.sol";
 
 import {
     IALMProxyFreezableLike,
@@ -422,10 +418,6 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     address internal constant LZ_ENDPOINT        = 0x1a44076050125825900e736c501f859c50fE728c;
     bytes32 internal constant PACKET_SENT_TOPIC  = keccak256("PacketSent(bytes,bytes,address)");
     address internal constant USDT_OFT           = 0x6C96dE32CEa08842dcc4058c14d3aaAD7Fa41dee;
-    address internal constant USDT0_OFT_ARBITRUM = 0x14E4A1B13bf7F943c8ff7C51fb60FA964A298D92;
-    address internal constant USDT0_ARBITRUM     = 0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9;
-    address internal constant USDT0_XLAYER       = 0x779Ded0c9e1022225f8E0630b35a9b54bE713736;  // Same as XLayer.USDT0
-    address internal constant USDT0_OFT_XLAYER   = 0x94BCCa6bdfd6A61817Ab0E960bFedE4984505554;  // USDT_OFT's registered peer for LZ_EID_XLAYER
 
     bytes32 internal constant PYUSD_USDS_POOL_ID = 0xe63e32b2ae40601662f760d6bf5d771057324fbd97784fe1d3717069f7b75d45;
     bytes32 internal constant USDT_USDS_POOL_ID  = 0x3b1b1f2e775a6db1664f8e7d59ad568605ea2406312c11aef03146c0cf89d5b9;
@@ -454,9 +446,6 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     address internal constant SENTORA_PYUSD_VAULT = 0x5c0896de1d85AeEb77731f16f2cAfB3133947316;
     address internal constant SENTORA_RLUSD_VAULT = 0xFC8C624B6080a0a780583799f2A862DE936F6E22;
 
-    // > bc -l <<< 'scale=27; e( l(1.1)/(60 * 60 * 24 * 365) )'
-    //   1.000000003022265980097387650
-    uint256 internal constant TEN_PCT_APY   = 1.000000003022265980097387650e27;
     // > bc -l <<< 'scale=27; e( l(1.03)/(60 * 60 * 24 * 365) )'
     //   1.000000000937303470807876290
     uint256 internal constant THREE_PCT_VSR = 1.000000000937303470807876290e27;
@@ -738,44 +727,6 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         } else {
             shares = IMainnetControllerLike(controller).withdrawERC4626(vault, amount, type(uint256).max);
         }
-    }
-
-    function _testAaveOnboarding(
-        address aToken,
-        uint256 expectedDepositAmount,
-        uint256 depositMax,
-        uint256 depositSlope,
-        uint256 maxSlippage
-    ) internal {
-        SparkLiquidityLayerContext memory ctx = _getSparkLiquidityLayerContext();
-
-        MainnetController controller = MainnetController(ctx.controller);
-
-        bytes32 depositKey  = RateLimitHelpers.makeAddressKey(controller.LIMIT_AAVE_DEPOSIT(),  aToken);
-        bytes32 withdrawKey = RateLimitHelpers.makeAddressKey(controller.LIMIT_AAVE_WITHDRAW(), aToken);
-
-        _assertRateLimit(address(ctx.rateLimits), depositKey,  0, 0);
-        _assertRateLimit(address(ctx.rateLimits), withdrawKey, 0, 0);
-
-        assertEq(controller.maxSlippages(aToken), 0);
-
-        vm.prank(ctx.relayer);
-        vm.expectRevert("RateLimits/zero-maxAmount");
-        MainnetController(ctx.prevController).depositAave(aToken, expectedDepositAmount);
-
-        _executeAllPayloadsAndBridges();
-
-        _assertRateLimit(address(ctx.rateLimits), depositKey,  depositMax,        depositSlope);
-        _assertRateLimit(address(ctx.rateLimits), withdrawKey, type(uint256).max, 0);
-
-        assertGe(depositMax / depositSlope, 1 hours);
-
-        assertEq(controller.maxSlippages(aToken), maxSlippage);
-
-        assertEq(ctx.rateLimits.getCurrentRateLimit(depositKey),  depositMax);
-        assertEq(ctx.rateLimits.getCurrentRateLimit(withdrawKey), type(uint256).max);
-
-        _testAaveIntegration(E2ETestParams(ctx, aToken, expectedDepositAmount, depositKey, withdrawKey, 10));
     }
 
     function _testAaveIntegration(E2ETestParams memory p) internal returns (bytes32[] memory usedRateLimitKeys) {
@@ -2170,33 +2121,6 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         assertEq(vault.assetsOf(user),  0);
     }
 
-    function _testSparkVaultDepositCapBoundary(
-        ISparkVaultV2Like vault,
-        uint256           depositCap,
-        uint256           expectedMaxDeposit
-    ) internal {
-        address asset = vault.asset();
-        address user  = makeAddr("user");
-
-        uint256 maxDeposit = depositCap - vault.totalAssets();
-
-        assertEq(maxDeposit, expectedMaxDeposit);
-
-        deal(asset, user, maxDeposit);
-
-        vm.startPrank(user);
-
-        SafeERC20.safeIncreaseAllowance(IERC20(asset), address(vault), maxDeposit);
-
-        // Fails on depositing more than max
-        vm.expectRevert("SparkVault/deposit-cap-exceeded");
-        vault.deposit(maxDeposit + 1, user);
-
-        vault.deposit(maxDeposit, user);
-
-        vm.stopPrank();
-    }
-
     function _testPSM3Integration(PSM3E2ETestParams memory p) internal returns (bytes32[] memory usedRateLimitKeys) {
         usedRateLimitKeys = new bytes32[](2);
         usedRateLimitKeys[0] = p.depositKey;
@@ -2882,173 +2806,6 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         // Increases are capped at maxAmount.
         assertEq(rateLimits.getCurrentRateLimit(swapKey), _increasedRateLimit(rateLimits, swapKey, swapLimit, usdcAmount));
         assertEq(rateLimits.getCurrentRateLimit(mintKey), _increasedRateLimit(rateLimits, mintKey, mintLimit, usdcAmount * 1e12));
-    }
-
-    function _testMorphoVaultCreation(
-        address               asset,
-        string         memory name,
-        string         memory symbol,
-        MarketParams[] memory markets,
-        uint256[]      memory caps,
-        uint256               vaultFee,
-        uint256               initialDeposit,
-        uint256               sllDepositMax,
-        uint256               sllDepositSlope,
-        uint256               sllMaxSlippage
-    )
-        internal
-    {
-        require(markets.length == caps.length, "Markets and caps length mismatch");
-
-        // TODO: make constant.
-        bytes32 createMetaMorphoSig = keccak256("CreateMetaMorpho(address,address,address,uint256,address,string,string,bytes32)");
-
-        // Start the recorder
-        RecordedLogs.init();
-
-        _executeAllPayloadsAndBridges();
-
-        VmSafe.Log[] memory allLogs = RecordedLogs.getLogs();
-
-        // TODO: make below loop a getter with a return to make this all cleaner. Possibly incorporating the zero check.
-        address vault;
-
-        for (uint256 i = 0; i < allLogs.length; ++i) {
-            if (allLogs[i].topics[0] == createMetaMorphoSig) {
-                vault = address(uint160(uint256(allLogs[i].topics[1])));
-                break;
-            }
-        }
-
-        require(vault != address(0), "Vault not found");
-
-        assertEq(IMetaMorpho(vault).asset(),                                    asset);
-        assertEq(IMetaMorpho(vault).name(),                                     name);
-        assertEq(IMetaMorpho(vault).symbol(),                                   symbol);
-        assertEq(IMetaMorpho(vault).timelock(),                                 1 days);
-        assertEq(IMetaMorpho(vault).isAllocator(Ethereum.ALM_RELAYER_MULTISIG), true);
-        assertEq(IMetaMorpho(vault).supplyQueueLength(),                        1);
-        assertEq(IMetaMorpho(vault).owner(),                                    Ethereum.SPARK_PROXY);
-        assertEq(IMetaMorpho(vault).feeRecipient(),                             Ethereum.ALM_PROXY);
-        assertEq(IMetaMorpho(vault).fee(),                                      vaultFee);
-
-        for (uint256 i = 0; i < markets.length; ++i) {
-            MorphoHelpers.assertMorphoCap(vault, markets[i], caps[i]);
-        }
-
-        assertEq(
-            Id.unwrap(IMetaMorpho(vault).supplyQueue(0)),
-            Id.unwrap(MarketParamsLib.id(SLLHelpers.morphoIdleMarket(asset)))
-        );
-
-        MorphoHelpers.assertMorphoCap(vault, SLLHelpers.morphoIdleMarket(asset), type(uint184).max);
-
-        assertEq(IMetaMorpho(vault).totalAssets(),    initialDeposit);
-        assertEq(IERC20(vault).balanceOf(address(1)), initialDeposit * 1e18 / 10 ** IERC20Metadata(asset).decimals());
-
-        if (sllDepositMax == 0 || sllDepositSlope == 0) return;
-
-        _testERC4626Onboarding(vault, sllDepositMax / 10, sllDepositMax, sllDepositSlope, sllMaxSlippage, 10, true);
-    }
-
-    function _testVaultConfiguration(
-        address asset,
-        string  memory name,
-        string  memory symbol,
-        uint64  rho,
-        address vault_,
-        uint256 minVsr,
-        uint256 maxVsr,
-        uint256 depositCap,
-        uint256 amount
-    ) internal virtual {
-        SparkLiquidityLayerContext memory ctx = _getSparkLiquidityLayerContext();
-
-        ISparkVaultV2Like vault = ISparkVaultV2Like(vault_);
-
-        bytes32 takeKey = RateLimitHelpers.makeAddressKey(
-            MainnetController(ctx.controller).LIMIT_SPARK_VAULT_TAKE(),
-            vault_
-        );
-        bytes32 transferKey = RateLimitHelpers.makeAddressAddressKey(
-            MainnetController(ctx.controller).LIMIT_ASSET_TRANSFER(),
-            vault.asset(),
-            vault_
-        );
-
-        assertEq(vault.hasRole(vault.DEFAULT_ADMIN_ROLE(), Ethereum.SPARK_PROXY),         true);
-        assertEq(vault.hasRole(vault.SETTER_ROLE(),        Ethereum.ALM_PROXY_FREEZABLE), false);
-        assertEq(vault.hasRole(vault.TAKER_ROLE(),         Ethereum.ALM_PROXY),           false);
-
-        assertEq(vault.getRoleMemberCount(vault.DEFAULT_ADMIN_ROLE()), 1);
-        assertEq(vault.getRoleMemberCount(vault.SETTER_ROLE()),        0);
-        assertEq(vault.getRoleMemberCount(vault.TAKER_ROLE()),         0);
-
-        assertEq(vault.asset(),      asset);
-        assertEq(vault.name(),       name);
-        assertEq(vault.decimals(),   IERC20Metadata(vault.asset()).decimals());
-        assertEq(vault.symbol(),     symbol);
-        assertEq(vault.rho(),        rho);
-        assertEq(vault.chi(),        uint192(1e27));
-        assertEq(vault.vsr(),        1e27);
-        assertEq(vault.minVsr(),     1e27);
-        assertEq(vault.maxVsr(),     1e27);
-        assertEq(vault.depositCap(), 0);
-        assertLt(vault.rho(),        block.timestamp);
-
-        assertEq(ctx.rateLimits.getCurrentRateLimit(takeKey),     0);
-        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey), 0);
-
-        _executeAllPayloadsAndBridges();
-
-        assertEq(vault.hasRole(vault.DEFAULT_ADMIN_ROLE(), Ethereum.SPARK_PROXY),         true);
-        assertEq(vault.hasRole(vault.SETTER_ROLE(),        Ethereum.ALM_PROXY_FREEZABLE), true);
-        assertEq(vault.hasRole(vault.TAKER_ROLE(),         Ethereum.ALM_PROXY),           true);
-
-        assertEq(vault.getRoleMemberCount(vault.DEFAULT_ADMIN_ROLE()), 1);
-        assertEq(vault.getRoleMemberCount(vault.SETTER_ROLE()),        1);
-        assertEq(vault.getRoleMemberCount(vault.TAKER_ROLE()),         1);
-
-        assertEq(vault.minVsr(),     minVsr);
-        assertEq(vault.maxVsr(),     maxVsr);
-        assertEq(vault.depositCap(), depositCap);
-
-        assertEq(ctx.rateLimits.getCurrentRateLimit(takeKey),     type(uint256).max);
-        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey), type(uint256).max);
-
-        vm.startPrank(Ethereum.ALM_PROXY_FREEZABLE);
-
-        vm.expectRevert("SparkVault/vsr-too-low");
-        vault.setVsr(minVsr - 1);
-
-        vault.setVsr(minVsr);
-
-        vm.expectRevert("SparkVault/vsr-too-high");
-        vault.setVsr(maxVsr + 1);
-
-        vault.setVsr(maxVsr);
-
-        vm.stopPrank();
-
-        uint256 initialChi = vault.nowChi();
-
-        vm.prank(Ethereum.ALM_PROXY_FREEZABLE);
-        vault.setVsr(TEN_PCT_APY);
-
-        skip(1 days);
-
-        assertGt(vault.nowChi(), initialChi);
-
-        _testSparkVaultV2Integration(SparkVaultV2E2ETestParams({
-            ctx:             ctx,
-            vault:           vault_,
-            takeKey:         takeKey,
-            transferKey:     transferKey,
-            takeAmount:      amount,
-            transferAmount:  amount,
-            userVaultAmount: amount,
-            tolerance:       10
-        }));
     }
 
     // spUSDT PAU E2E Steps
@@ -4447,31 +4204,6 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
             exitId:      RateLimitHelpers.makeAddressKey(foreignController.LIMIT_PSM_WITHDRAW(), asset),
             exitId2:     bytes32(0),
             extraData:   abi.encode(asset)
-        });
-    }
-
-    function _createLayerZeroTransferIntegration(
-        string  memory label,
-        address        oftAddress,
-        uint32         destinationEndpointId,
-        uint256        destinationChainId,
-        address        destinationOftAddress,
-        address        destinationAsset,
-        address        destinationReceiver,
-        uint256        sourceChainId,
-        uint32         sourceEndpointId
-    ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
-
-        return SLLIntegration({
-            label:       label,
-            category:    Category.LAYERZERO_TRANSFER,
-            integration: oftAddress,
-            entryId:     keccak256(abi.encode(mainnetController.LIMIT_LAYERZERO_TRANSFER(), oftAddress, destinationEndpointId)),
-            entryId2:    bytes32(0),
-            exitId:      bytes32(0),
-            exitId2:     bytes32(0),
-            extraData:   abi.encode(oftAddress, destinationEndpointId, destinationChainId, destinationOftAddress, destinationAsset, destinationReceiver, sourceChainId, sourceEndpointId)
         });
     }
 

@@ -8,16 +8,6 @@ library ProxyHelpers {
 
     Vm internal constant VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    function getInitializableAdminUpgradeabilityProxyAdmin(
-        address proxy
-    ) internal view returns (address) {
-        return address(
-            uint160(
-                uint256(VM.load(proxy, 0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103))
-            )
-        );
-    }
-
     function getInitializableAdminUpgradeabilityProxyImplementation(
         address proxy
     ) internal view returns (address) {
