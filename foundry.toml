@@ -16,9 +16,7 @@ gas_limit = "18446744073709551615"
 
 remappings = [
     "morpho-blue/=lib/metamorpho/lib/morpho-blue/",
-    "sparklend-advanced/=lib/sparklend-advanced/",
-    "sparklend-v1-core/=lib/sparklend-v1-core/contracts/",
-    "lib/openzeppelin-contracts/=lib/openzeppelin-contracts/"  # Needed for MorphoUpgradableOracle in sparklend-advanced/lib/openzeppelin-contracts
+    "sparklend-v1-core/=lib/sparklend-v1-core/contracts/"
 ]
 
 # See more config options https://github.com/foundry-rs/foundry/tree/master/config
