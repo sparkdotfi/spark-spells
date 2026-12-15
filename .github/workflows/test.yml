@@ -6,7 +6,7 @@ on:
       - master
   pull_request:
     branches:
-      - '*'
+      - '**'
 
 jobs:
   test:
@@ -23,7 +23,22 @@ jobs:
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:
-          version: v1.5.1
+          version: v1.10.1
+
+      # The forks are pinned to the blocks at `_blockDate`, so the state fetched for them never changes.
+      - name: Get fork block dates
+        id: fork-dates
+        run: |
+          echo "dates=$(grep -rhoE '_blockDate\s*=\s*[0-9]+' src/proposals | grep -oE '[0-9]+' | sort -u | paste -sd- -)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore fork state
+        id: fork-state
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.foundry/cache/rpc
+            cache/fork-blocks
+          key: fork-state-${{ steps.fork-dates.outputs.dates }}
 
       - name: Run Forge tests
         env:
@@ -41,6 +56,15 @@ jobs:
         run: |
           forge test -vvv
         id: test
+
+      - name: Save fork state
+        if: always() && steps.fork-state.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.foundry/cache/rpc
+            cache/fork-blocks
+          key: fork-state-${{ steps.fork-dates.outputs.dates }}
 
       # submits a PR comment with a spell simulation
       - name: Spell Caster

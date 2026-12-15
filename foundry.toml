@@ -4,6 +4,7 @@ out = 'out'
 libs = ['lib']
 fs_permissions = [
     { access = "read", path = "./out" },
+    { access = "read-write", path = "./cache/fork-blocks" },
     { access = "write", path = "./reports" }
 ]
 solc = "0.8.34"
@@ -14,11 +15,79 @@ evm_version = "cancun"
 # Very large gas limit for big tests
 gas_limit = "18446744073709551615"
 
+# Remappings are pinned rather than inferred from `lib`: the inference changed between Foundry versions, and with a
+# different result the same import resolves to another copy of a library and the build fails.
+# `lib/openzeppelin-contracts/` is needed for MorphoUpgradableOracle in sparklend-advanced/lib/openzeppelin-contracts.
+auto_detect_remappings = false
 remappings = [
     "morpho-blue/=lib/metamorpho/lib/morpho-blue/",
     "sparklend-advanced/=lib/sparklend-advanced/",
     "sparklend-v1-core/=lib/sparklend-v1-core/contracts/",
-    "lib/openzeppelin-contracts/=lib/openzeppelin-contracts/"  # Needed for MorphoUpgradableOracle in sparklend-advanced/lib/openzeppelin-contracts
+    "lib/openzeppelin-contracts/=lib/openzeppelin-contracts/",
+    "@ensdomains/=lib/spark-alm-controller/lib/uniswap-v4-core/node_modules/@ensdomains/",
+    "@layerzerolabs/lz-evm-messagelib-v2/=lib/diamond-pau/lib/layerzero-v2/packages/layerzero-v2/evm/messagelib/",
+    "@layerzerolabs/lz-evm-protocol-v2/=lib/diamond-pau/lib/layerzero-v2/packages/layerzero-v2/evm/protocol/",
+    "@layerzerolabs/oft-evm/=lib/spark-alm-controller/lib/devtools/packages/oft-evm/",
+    "@openzeppelin/contracts-upgradeable/=lib/diamond-pau/lib/oz-upgradeable/contracts/",
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "@uniswap/v4-core/=lib/spark-alm-controller/lib/uniswap-v4-core/",
+    "LayerZero-v2/=lib/xchain-helpers/lib/",
+    "aave-v3-core/=lib/sparklend-freezer/lib/aave-v3-core/",
+    "aave-v3-origin/=lib/diamond-pau/lib/aave-v3-origin/",
+    "aave-v3-periphery/=lib/aave-v3-periphery/contracts/",
+    "core/=lib/core/",
+    "devtools/=lib/spark-alm-controller/lib/devtools/packages/toolbox-foundry/src/",
+    "diamond-pau/=lib/diamond-pau/",
+    "ds-test/=lib/spark-address-registry/lib/forge-std/lib/ds-test/src/",
+    "dss-allocator/=lib/diamond-pau/lib/dss-allocator/",
+    "dss-interfaces/=lib/diamond-pau/lib/dss-test/lib/dss-interfaces/src/",
+    "dss-test/=lib/diamond-pau/lib/dss-test/src/",
+    "erc20-helpers/=lib/erc20-helpers/src/",
+    "erc4626-tests/=lib/metamorpho/lib/erc4626-tests/",
+    "forge-gas-snapshot/=lib/diamond-pau/lib/uniswap-v4-periphery/lib/permit2/lib/forge-gas-snapshot/src/",
+    "forge-std/=lib/forge-std/src/",
+    "grove-address-registry/=lib/diamond-pau/lib/grove-address-registry/src/",
+    "grove-basin/=lib/diamond-pau/lib/grove-basin/",
+    "grove-xchain-helpers/=lib/diamond-pau/lib/grove-xchain-helpers/src/",
+    "halmos-cheatcodes/=lib/openzeppelin-contracts/lib/halmos-cheatcodes/src/",
+    "hardhat/=lib/spark-alm-controller/lib/uniswap-v4-core/node_modules/hardhat/",
+    "layerzero-v2/=lib/diamond-pau/lib/",
+    "layerzerolabs/oapp-evm/=lib/spark-alm-controller/lib/devtools/packages/oapp-evm/",
+    "metamorpho/=lib/metamorpho/src/",
+    "morpho-blue-oracles/=lib/morpho-blue-oracles/src/",
+    "murky/=lib/metamorpho/lib/universal-rewards-distributor/lib/murky/src/",
+    "nfat/=lib/diamond-pau/lib/nfat/",
+    "openzeppelin-contracts-upgradeable/=lib/core/lib/openzeppelin-contracts-upgradeable/",
+    "openzeppelin-contracts/=lib/openzeppelin-contracts/",
+    "openzeppelin-foundry-upgrades/=lib/spark-alm-controller/lib/sdai/lib/openzeppelin-foundry-upgrades/src/",
+    "openzeppelin/=lib/metamorpho/lib/universal-rewards-distributor/lib/openzeppelin-contracts/contracts/",
+    "oz-upgradeable/=lib/diamond-pau/lib/oz-upgradeable/",
+    "pendle-core-v2-public/=lib/pendle-core-v2-public/contracts/",
+    "permit2/=lib/diamond-pau/lib/uniswap-v4-periphery/lib/permit2/",
+    "sdai/=lib/spark-alm-controller/lib/sdai/",
+    "sky-pau-registry/=lib/sky-pau-registry/src/",
+    "solidity-bytes-utils/=lib/diamond-pau/lib/solidity-bytes-utils/",
+    "solidity-stringutils/=lib/spark-alm-controller/lib/sdai/lib/openzeppelin-foundry-upgrades/lib/solidity-stringutils/",
+    "solidity-utils/=lib/diamond-pau/lib/aave-v3-origin/lib/solidity-utils/",
+    "solmate/=lib/spark-alm-controller/lib/uniswap-v4-core/lib/solmate/",
+    "spark-address-registry/=lib/spark-address-registry/src/",
+    "spark-alm-controller/=lib/spark-alm-controller/",
+    "spark-gov-relay/=lib/spark-gov-relay/",
+    "spark-psm/=lib/diamond-pau/lib/spark-psm/",
+    "spark-vaults-v2/=lib/diamond-pau/lib/spark-vaults-v2/",
+    "sparklend-address-registry/=lib/sparklend-advanced/lib/sparklend-address-registry/",
+    "sparklend-cap-automator/=lib/sparklend-cap-automator/src/",
+    "sparklend-freezer/=lib/sparklend-freezer/src/",
+    "sparklend-kill-switch/=lib/sparklend-kill-switch/src/",
+    "token-tests/=lib/diamond-pau/lib/spark-vaults-v2/lib/token-tests/src/",
+    "uniswap-v4-core/=lib/spark-alm-controller/lib/uniswap-v4-core/src/",
+    "uniswap-v4-periphery/=lib/diamond-pau/lib/uniswap-v4-periphery/",
+    "universal-rewards-distributor/=lib/metamorpho/lib/universal-rewards-distributor/src/",
+    "usds/=lib/spark-alm-controller/lib/usds/",
+    "v4-core/=lib/diamond-pau/lib/uniswap-v4-periphery/lib/v4-core/src/",
+    "xchain-helpers/=lib/xchain-helpers/src/",
+    "xchain-ssr-oracle/=lib/diamond-pau/lib/spark-psm/lib/xchain-ssr-oracle/",
+    "lib/dss-allocator/:src/=lib/diamond-pau/lib/dss-allocator/src/",
 ]
 
 # See more config options https://github.com/foundry-rs/foundry/tree/master/config

@@ -407,8 +407,8 @@ abstract contract SparkPayloadEthereum is AaveV3PayloadBase(SparkLend.CONFIG_ENG
 
         vault.setSymbol(symbol);
 
-        // Set Morpho Guardian Multisig as sentinel.
-        vault.setIsSentinel(Ethereum.MORPHO_GUARDIAN_MULTISIG, true);
+        // Set the Soter Labs Morpho sentinel multisig as sentinel.
+        vault.setIsSentinel(Ethereum.SOTER_MORPHO_SENTINEL_MULTISIG, true);
 
         // Set Spark Proxy as a temporary curator.
         vault.setCurator(Ethereum.SPARK_PROXY);
