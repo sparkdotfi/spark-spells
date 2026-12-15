@@ -72,6 +72,9 @@ abstract contract SpellRunner is Test {
         address                        newController;
     }
 
+    string internal constant FORK_BLOCKS_CACHE_DIR = "./cache/fork-blocks/";
+    string internal constant MIN_FOUNDRY_VERSION   = "1.9.0";
+
     uint256 internal immutable _spellId;
 
     uint256 internal _blockDate;
@@ -144,6 +147,10 @@ abstract contract SpellRunner is Test {
     /// @dev to be called in setUp
     function _setupDomains() internal {
         require(_blockDate != 0, "Block Date not set");
+
+        // Before 1.9.0, forge keeps each fork's block number and timestamp in a store that every test in the run
+        // shares, so tests running in parallel overwrite each other's `vm.warp` on every `vm.selectFork`.
+        require(vm.foundryVersionAtLeast(MIN_FOUNDRY_VERSION), "Foundry >= 1.9.0 required, run foundryup");
 
         allChains.push(ChainIdUtils.Ethereum());
         allChains.push(ChainIdUtils.Base());
@@ -507,7 +514,22 @@ abstract contract SpellRunner is Test {
         }
     }
 
+    /// @dev The block of each chain at `date` never changes, so it is resolved once and then read from disk.
     function _getBlocksFromDate(uint256 date) internal returns (uint256[] memory blocks) {
+        string memory path = string(abi.encodePacked(FORK_BLOCKS_CACHE_DIR, vm.toString(date), ".json"));
+
+        bool cached;
+
+        ( cached, blocks ) = _readCachedBlocks(path);
+
+        if (cached) return blocks;
+
+        blocks = _resolveBlocksFromDate(date);
+
+        _writeCachedBlocks(path, blocks);
+    }
+
+    function _resolveBlocksFromDate(uint256 date) internal returns (uint256[] memory blocks) {
         blocks = new uint256[](allChains.length);
 
         for (uint256 i; i < allChains.length; ++i) {
@@ -529,7 +551,7 @@ abstract contract SpellRunner is Test {
 
             string memory response;
 
-            for (uint256 i; i < 10; i++) {
+            for (uint256 j; j < 10; ++j) {
                 response = string(vm.ffi(inputs));
 
                 if (_isEqual(vm.parseJsonString(response, string(abi.encodePacked(".message"))), "NOTOK")) {
@@ -542,6 +564,52 @@ abstract contract SpellRunner is Test {
 
             blocks[i] = vm.parseJsonUint(response, string(abi.encodePacked(".result")));
         }
+    }
+
+    /// @dev Any file that cannot be read in full (missing, written for another set of chains, or still being written
+    ///      by a test contract running in parallel) is a cache miss.
+    function _readCachedBlocks(string memory path) internal view returns (bool cached, uint256[] memory blocks) {
+        blocks = new uint256[](allChains.length);
+
+        string memory json;
+
+        try vm.readFile(path) returns (string memory json_) {
+            json = json_;
+        } catch {
+            return ( false, blocks );
+        }
+
+        for (uint256 i; i < allChains.length; ++i) {
+            string memory key = string(abi.encodePacked(".", ChainIdUtils.toDomainString(allChains[i])));
+
+            try vm.parseJsonUint(json, key) returns (uint256 block_) {
+                blocks[i] = block_;
+            } catch {
+                return ( false, blocks );
+            }
+
+            if (blocks[i] == 0) return ( false, blocks );
+        }
+
+        cached = true;
+    }
+
+    /// @dev Failing to write only means that the next run resolves the blocks again.
+    function _writeCachedBlocks(string memory path, uint256[] memory blocks) internal {
+        string memory json = "{";
+
+        for (uint256 i; i < allChains.length; ++i) {
+            json = string(abi.encodePacked(
+                json,
+                i == 0 ? "" : ",",
+                '"', ChainIdUtils.toDomainString(allChains[i]), '":', vm.toString(blocks[i])
+            ));
+        }
+
+        json = string(abi.encodePacked(json, "}"));
+
+        try vm.createDir(FORK_BLOCKS_CACHE_DIR, true) {} catch {}
+        try vm.writeFile(path, json) {} catch {}
     }
 
     function _getBlockFromTimestampBinarySearch(uint256 chainId, uint256 searchTimestamp, uint256 maxBlocks) internal returns (uint256) {
