@@ -46,6 +46,23 @@ interface IAMBExecutorLike {
 
 }
 
+/// @dev A payload that is already deployed on `chainId`.
+struct DeployedPayload {
+    uint256 chainId;
+    address payload;
+}
+
+/// @dev Everything the test harness needs to know about a spell. Declared once per spell, in its test file.
+struct SpellConfig {
+    /// @dev Spell date, e.g. 20261217. Selects `Spark<Domain>_<id>` as the payload source on each chain.
+    uint256 id;
+    /// @dev Timestamp at which every chain is forked.
+    uint256 forkDate;
+    /// @dev A chain listed here is tested against the deployed payload instead of the locally compiled one, and the
+    ///      deployed bytecode is checked against the local source.
+    DeployedPayload[] deployedPayloads;
+}
+
 abstract contract SpellRunner is Test {
 
     using DomainHelpers for Domain;
@@ -76,6 +93,8 @@ abstract contract SpellRunner is Test {
 
     uint256 internal _blockDate;
 
+    DeployedPayload[] internal _deployedPayloads;
+
     mapping(uint256 chainId => DomainData data) internal chainData;
 
     uint256[] internal allChains;
@@ -90,9 +109,19 @@ abstract contract SpellRunner is Test {
         if (vm.activeFork() != currentFork) vm.selectFork(currentFork);
     }
 
+    constructor(SpellConfig memory config) {
+        _spellId   = config.id;
+        _blockDate = config.forkDate;
+
+        for (uint256 i = 0; i < config.deployedPayloads.length; ++i) {
+            _deployedPayloads.push(config.deployedPayloads[i]);
+        }
+    }
+
     function setUp() public virtual {
         _setupDomains();
         _deployPayloads();
+        _useDeployedPayloads();
     }
 
     /**********************************************************************************************/
@@ -335,6 +364,12 @@ abstract contract SpellRunner is Test {
             } catch {
                 console.log("skipping spell deployment for network: ", ChainIdUtils.toDomainString(chainId));
             }
+        }
+    }
+
+    function _useDeployedPayloads() internal {
+        for (uint256 i = 0; i < _deployedPayloads.length; ++i) {
+            chainData[_deployedPayloads[i].chainId].payload = _deployedPayloads[i].payload;
         }
     }
 

@@ -55,6 +55,8 @@ import { SparklendTests }           from "../../test-harness/SparklendTests.sol"
 import { SparkLiquidityLayerTests } from "../../test-harness/SparkLiquidityLayerTests.sol";
 import { SpellTests }               from "../../test-harness/SpellTests.sol";
 
+import { DeployedPayload, SpellConfig, SpellRunner } from "../../test-harness/SpellRunner.sol";
+
 import {
     IALMProxyFreezableLike,
     IMorphoMarketV1AdapterV2FactoryLike,
@@ -222,6 +224,19 @@ interface ISpUsdcPauControllerLike is
     ITransferAssetController
 {}
 
+/// @dev The single place where the inputs of this spell's tests are declared. Every test contract below uses it.
+function spell_20261217() pure returns (SpellConfig memory config) {
+    config.id       = 20261217;
+    config.forkDate = 1796985000;  // Dec-11-2026 10:30:00 AM +UTC
+
+    config.deployedPayloads = new DeployedPayload[](4);
+
+    config.deployedPayloads[0] = DeployedPayload(ChainIdUtils.ArbitrumOne(), 0x4089147BD31b837d9161325B38DB9793DE1f987c);
+    config.deployedPayloads[1] = DeployedPayload(ChainIdUtils.Base(),        0x7cDcea5BaDdD6433f288bE318a66D87FAb6e7704);
+    config.deployedPayloads[2] = DeployedPayload(ChainIdUtils.Ethereum(),    0x105D08cd93F31eCeC6F60B22D37EF9b56125307f);
+    config.deployedPayloads[3] = DeployedPayload(ChainIdUtils.XLayer(),      0x3A70D54cdCc916A022b603C9D455b29511883987);
+}
+
 contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
     using DomainHelpers for Domain;
@@ -313,20 +328,12 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
     ISpUsdcPauControllerLike internal xlayer_spUSDCPAU_controller = ISpUsdcPauControllerLike(XLayer.SPUSDC_PAU_CONTROLLER);
     IRateLimits              internal xlayer_spUSDCPAU_rateLimits = IRateLimits(XLayer.SPUSDC_PAU_RATE_LIMITS);
 
-    constructor() {
-        _spellId   = 20261217;
-        _blockDate = 1796985000;  // Dec-11-2026 10:30:00 AM +UTC
-    }
+    constructor() SpellRunner(spell_20261217()) {}
 
     function setUp() public override {
         super.setUp();
 
         _recordForkTimestamps();
-
-        chainData[ChainIdUtils.ArbitrumOne()].payload = 0x4089147BD31b837d9161325B38DB9793DE1f987c;
-        chainData[ChainIdUtils.Base()].payload        = 0x7cDcea5BaDdD6433f288bE318a66D87FAb6e7704;
-        chainData[ChainIdUtils.Ethereum()].payload    = 0x105D08cd93F31eCeC6F60B22D37EF9b56125307f;
-        chainData[ChainIdUtils.XLayer()].payload      = 0x3A70D54cdCc916A022b603C9D455b29511883987;
     }
 
     /**********************************************************************************************/
@@ -2935,19 +2942,7 @@ contract SparkEthereum_20261217_SLLTests is SparkLiquidityLayerTests {
 
 contract SparkEthereum_20261217_SparklendTests is SparklendTests {
 
-    constructor() {
-        _spellId   = 20261217;
-        _blockDate = 1796985000;  // Dec-11-2026 10:30:00 AM +UTC
-    }
-
-    function setUp() public override {
-        super.setUp();
-
-        chainData[ChainIdUtils.ArbitrumOne()].payload = 0x4089147BD31b837d9161325B38DB9793DE1f987c;
-        chainData[ChainIdUtils.Base()].payload        = 0x7cDcea5BaDdD6433f288bE318a66D87FAb6e7704;
-        chainData[ChainIdUtils.Ethereum()].payload    = 0x105D08cd93F31eCeC6F60B22D37EF9b56125307f;
-        chainData[ChainIdUtils.XLayer()].payload      = 0x3A70D54cdCc916A022b603C9D455b29511883987;
-    }
+    constructor() SpellRunner(spell_20261217()) {}
 
     /**********************************************************************************************/
     /*** Item 7.1: stablecoin borrow cap automator configurations                               ***/
@@ -3098,19 +3093,7 @@ contract SparkEthereum_20261217_SpellTests is SpellTests {
 
     uint256 internal constant SPK_BURN_AMOUNT = 203_814_464.427426847666843817e18;
 
-    constructor() {
-        _spellId   = 20261217;
-        _blockDate = 1796985000;  // Dec-11-2026 10:30:00 AM +UTC
-    }
-
-    function setUp() public override {
-        super.setUp();
-
-        chainData[ChainIdUtils.ArbitrumOne()].payload = 0x4089147BD31b837d9161325B38DB9793DE1f987c;
-        chainData[ChainIdUtils.Base()].payload        = 0x7cDcea5BaDdD6433f288bE318a66D87FAb6e7704;
-        chainData[ChainIdUtils.Ethereum()].payload    = 0x105D08cd93F31eCeC6F60B22D37EF9b56125307f;
-        chainData[ChainIdUtils.XLayer()].payload      = 0x3A70D54cdCc916A022b603C9D455b29511883987;
-    }
+    constructor() SpellRunner(spell_20261217()) {}
 
     function test_ETHEREUM_sparkTreasury_grants() external onChain(ChainIdUtils.Ethereum()) {
         IERC20 usds = IERC20(Ethereum.USDS);
