@@ -34,6 +34,17 @@ interface IPAUSparkVaultLike {
 
 }
 
+/// @dev pau-administered-agent: its actors may make it call any target.
+interface IPAUAgentLike {
+
+    function actorCount() external view returns (uint256);
+
+    function getActor(uint256 index) external view returns (address);
+
+    function call(address target, bytes memory data) external payable returns (bytes memory result);
+
+}
+
 interface IPAUOFTLike {
 
     function peers(uint32 endpointId) external view returns (bytes32);
@@ -842,11 +853,11 @@ abstract contract PAUE2EHelpers is SpellRunner {
     function _assertRateLimitEnforced(address controller, address rateLimits, bytes32 key, bytes memory data) internal {
         if (IRateLimits(rateLimits).getCurrentRateLimit(key) == type(uint256).max) return;
 
-        address allocator = _allocator(controller);
+        ( address caller, address to, bytes memory payload, ) = _agentCall(_allocator(controller), controller, data);
 
-        vm.prank(allocator);
+        vm.prank(caller);
         vm.expectRevert("RateLimits/rate-limit-exceeded");
-        ( bool success, ) = controller.call(data);
+        ( bool success, ) = to.call(payload);
 
         success;
     }
@@ -874,20 +885,62 @@ abstract contract PAUE2EHelpers is SpellRunner {
         return _callAsAllocator(controller, data, 0);
     }
 
-    function _callAsAllocator(address controller, bytes memory data, uint256 value) internal returns (bytes memory result) {
-        address allocator = _allocator(controller);
+    function _callAsAllocator(address controller, bytes memory data, uint256 value) internal returns (bytes memory) {
+        return _callAs(_allocator(controller), controller, data, value);
+    }
 
-        vm.deal(allocator, allocator.balance + value);
+    /// @dev Makes `account` call `target`, the way it happens on chain: if `account` is an administered agent, its
+    ///      first actor calls it (recursively, if that actor is an agent too). Read from the current fork's state, so
+    ///      it is right before and after a spell that changes who acts for whom.
+    function _callAs(address account, address target, bytes memory data, uint256 value)
+        internal returns (bytes memory result)
+    {
+        ( address caller, address to, bytes memory payload, uint256 depth ) = _agentCall(account, target, data);
 
-        vm.prank(allocator);
+        vm.deal(caller, caller.balance + value);
+
+        vm.prank(caller);
         bool success;
-        ( success, result ) = controller.call{ value: value }(data);
+        ( success, result ) = to.call{ value: value }(payload);
 
         if (!success) {
             assembly ("memory-safe") {
                 revert(add(result, 32), mload(result))
             }
         }
+
+        // Each agent returns its target's return data as `bytes`.
+        for (uint256 i = 0; i < depth; ++i) {
+            result = abi.decode(result, (bytes));
+        }
+    }
+
+    /// @dev The externally driven `caller`, and the call (`to`, `payload`) it makes so that `account` calls `target`
+    ///      with `data`, through `depth` agents.
+    function _agentCall(address account, address target, bytes memory data)
+        internal view returns (address caller, address to, bytes memory payload, uint256 depth)
+    {
+        ( caller, to, payload ) = ( account, target, data );
+
+        while (_isAgent(caller)) {
+            require(depth < 8, "PAUE2E/agent-path-too-deep");
+            require(IPAUAgentLike(caller).actorCount() > 0, "PAUE2E/agent-without-actor");
+
+            payload = abi.encodeCall(IPAUAgentLike.call, (to, payload));
+            to      = caller;
+            caller  = IPAUAgentLike(caller).getActor(0);
+
+            ++depth;
+        }
+    }
+
+    /// @dev Multisigs and other contracts revert on, or do not return a word for, `actorCount()`.
+    function _isAgent(address account) internal view returns (bool) {
+        if (account.code.length == 0) return false;
+
+        ( bool success, bytes memory result ) = account.staticcall(abi.encodeCall(IPAUAgentLike.actorCount, ()));
+
+        return success && result.length == 32;
     }
 
     /// @dev Adds `amount` to `account`'s balance of `asset`.

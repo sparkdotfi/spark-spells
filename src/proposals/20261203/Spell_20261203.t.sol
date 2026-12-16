@@ -478,9 +478,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         // TAKER_ROLE vm.expectRevert for the Ethereum.ALM_PROXY is not asserted because the path is checked
         // in the below test where it reverts in the zero rate limit before the TAKER_ROLE ACL can be hit.
 
-        _callAsAgent(
-            Ethereum.ALM_RELAYER_MULTISIG,
-            Ethereum.PLANNER_ADMINISTERED_AGENT,
+        _callAs(
             Ethereum.SPARK_ADMINISTERED_AGENT,
             address(eth_spUSDTPAU_controller),
             abi.encodeCall(ISparkVaultController.sparkVault_take, (Ethereum.SPARK_VAULT_V2_SPUSDT, 1_000_000e6)),
@@ -507,9 +505,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         assertEq(eth_spUsdt.vsr(), 1.000000001319814647332759691e27);
 
-        _callAsAgent(
-            Ethereum.ALM_RELAYER_MULTISIG,
-            Ethereum.PLANNER_ADMINISTERED_AGENT,
+        _callAs(
             Ethereum.SPARK_ADMINISTERED_AGENT,
             Ethereum.SPARK_VAULT_V2_SPUSDT,
             abi.encodeCall(ISparkVaultV2Like.setVsr, (maxVsr)),
@@ -647,9 +643,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_usds.balanceOf(eth_spUSDTPAU_almProxy), 0);
 
         // Withdraw 1,000,000 USDS from sUSDS
-        _callAsAgent(
-            Ethereum.ALM_RELAYER_MULTISIG,
-            Ethereum.PLANNER_ADMINISTERED_AGENT,
+        _callAs(
             Ethereum.SPARK_ADMINISTERED_AGENT,
             address(eth_spUSDTPAU_controller),
             abi.encodeCall(IERC4626Controller.erc4626_withdraw, (Ethereum.SUSDS, 1_000_000e18, type(uint256).max)),
@@ -660,9 +654,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_usds.balanceOf(eth_spUSDTPAU_almProxy),  1_000_000e18);
 
         // Deposit the USDS back into sUSDS
-        _callAsAgent(
-            Ethereum.ALM_RELAYER_MULTISIG,
-            Ethereum.PLANNER_ADMINISTERED_AGENT,
+        _callAs(
             Ethereum.SPARK_ADMINISTERED_AGENT,
             address(eth_spUSDTPAU_controller),
             abi.encodeCall(IERC4626Controller.erc4626_deposit, (Ethereum.SUSDS, 1_000_000e18, 0)),
@@ -724,9 +716,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_usds.allowance(Ethereum.ALM_PROXY, eth_spUSDTPAU_almProxy), 0);
 
         // The Spark Liquidity Layer swaps 1,000,000 USDS for 1,000,000 USDT from the spUSDT PAU.
-        _callAsAgent(
-            Ethereum.ALM_RELAYER_MULTISIG,
-            Ethereum.PLANNER_ADMINISTERED_AGENT,
+        _callAs(
             Ethereum.SLL_ADMINISTERED_AGENT,
             address(eth_sllPau_controller),
             abi.encodeCall(ISwapAssetController.swapAsset_initiateSwap, (address(eth_spUSDTPAU_controller), Ethereum.USDS, Ethereum.USDT, 1_000_000e18)),
@@ -747,9 +737,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(eth_usds.allowance(Ethereum.ALM_PROXY, eth_spUSDTPAU_almProxy), 0);
 
         // The Spark Liquidity Layer swaps the 1,000,000 USDT back for 1,000,000 USDS from the spUSDT PAU.
-        _callAsAgent(
-            Ethereum.ALM_RELAYER_MULTISIG,
-            Ethereum.PLANNER_ADMINISTERED_AGENT,
+        _callAs(
             Ethereum.SLL_ADMINISTERED_AGENT,
             address(eth_sllPau_controller),
             abi.encodeCall(ISwapAssetController.swapAsset_initiateSwap, (address(eth_spUSDTPAU_controller), Ethereum.USDT, Ethereum.USDS, 1_000_000e6)),
@@ -1099,9 +1087,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         vm.prank(Arbitrum.ALM_PROXY_FREEZABLE);
         arb_spUsdt.setVsr(maxVsr);
 
-        _callAsAgent(
-            Arbitrum.ALM_RELAYER_MULTISIG,
-            Arbitrum.PLANNER_ADMINISTERED_AGENT,
+        _callAs(
             Arbitrum.SPARK_ADMINISTERED_AGENT,
             Arbitrum.SPARK_VAULT_V2_SPUSDT,
             abi.encodeCall(ISparkVaultV2Like.setVsr, (maxVsr)),
@@ -1118,9 +1104,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         assertGe(vaultBalance, 1_000_000e6);
 
-        _callAsAgent(
-            Arbitrum.ALM_RELAYER_MULTISIG,
-            Arbitrum.PLANNER_ADMINISTERED_AGENT,
+        _callAs(
             Arbitrum.SPARK_ADMINISTERED_AGENT,
             address(arb_spUSDTPAU_controller),
             abi.encodeCall(ISparkVaultController.sparkVault_take, (Arbitrum.SPARK_VAULT_V2_SPUSDT, 1_000_000e6)),
@@ -1130,9 +1114,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
         assertEq(arb_usdt0.balanceOf(Arbitrum.SPARK_VAULT_V2_SPUSDT), vaultBalance - 1_000_000e6);
         assertEq(arb_usdt0.balanceOf(arb_spUSDTPAU_almProxy),         1_000_000e6);
 
-        _callAsAgent(
-            Arbitrum.ALM_RELAYER_MULTISIG,
-            Arbitrum.PLANNER_ADMINISTERED_AGENT,
+        _callAs(
             Arbitrum.SPARK_ADMINISTERED_AGENT,
             address(arb_spUSDTPAU_controller),
             abi.encodeCall(ITransferAssetController.transferAsset_transfer, (Arbitrum.USDT0, Arbitrum.SPARK_VAULT_V2_SPUSDT, 1_000_000e6)),
@@ -2513,9 +2495,7 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
         uint64 sentNonce = ILZEndpointLike(LZ_ENDPOINT).outboundNonce(p.oft, p.destinationEndpointId, _toBytes32(p.destinationOft)) + 1;
 
-        _callAsAgent(
-            Ethereum.ALM_RELAYER_MULTISIG,
-            p.plannerAgent,
+        _callAs(
             p.agent,
             p.controller,
             abi.encodeCall(ILayerZeroController.layerZero_transfer, (p.oft, p.amount, p.destinationEndpointId)),

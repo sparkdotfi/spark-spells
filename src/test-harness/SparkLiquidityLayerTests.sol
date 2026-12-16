@@ -83,12 +83,6 @@ import {
 
 import { PAUIntegrationTests } from "./PAUIntegrationTests.sol";
 
-interface IAdministeredAgentLike {
-
-    function call(address target, bytes memory data) external payable returns (bytes memory result);
-
-}
-
 interface ILZEndpointExtended {
     function inboundPayloadHash(address _receiver, uint32 _srcEid, bytes32 _sender, uint64 _nonce) external view returns (bytes32);
     function lazyInboundNonce(address _receiver, uint32 _srcEid, bytes32 _sender) external view returns (uint64);
@@ -279,14 +273,6 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         bytes    extraData;
     }
 
-    struct SLLPAUContext {
-        address controller;
-        address administeredAgent;
-        address allocator;
-        address revoker;
-        address plannerAgent;
-    }
-
     // Everything but `controller` is read from the controller itself (see `_getSparkLiquidityLayerContext(address)`).
     // It is resolved once into memory so that a `vm.prank` is never consumed by a getter call.
     struct SparkLiquidityLayerContext {
@@ -312,9 +298,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         address     controller;
         address     proxy;
         IRateLimits rateLimits;
-        address     plannerAgent;
-        address     agent;
-        address     relayer;
+        address     relayer;  // Legacy ALM controllers only; PAU calls go through `_callAsAllocator`.
         address     vault;
         address     asset;
         address     oft;
@@ -2755,10 +2739,6 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
     }
 
     function _bridgeUSDCToMainnet_pau(uint256 usdcAmount, uint256 domainId, address controller) internal {
-        _bridgeUSDCToMainnet_pau(usdcAmount, domainId, controller, false);
-    }
-
-    function _bridgeUSDCToMainnet_pau(uint256 usdcAmount, uint256 domainId, address controller, bool isPostExecution) internal {
         require(usdcAmount != 0, "SLL/_bridgeUSDCToMainnet_pau/usdcAmount must be greater than 0");
 
         IERC20 domainUsdc;
@@ -2778,8 +2758,6 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
         IERC20 usdc = IERC20(Ethereum.USDC);
 
-        SLLPAUContext memory ctx = _getSLLPAUContext(domainId, isPostExecution);
-
         address domainAlmProxy = IPAUControllerLike(controller).proxy();
 
         uint256 domainUsdcProxyBalance = domainUsdc.balanceOf(domainAlmProxy);
@@ -2797,8 +2775,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
             IPAUControllerLike(controller).cctp_getToDomainRateLimitKey(CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM)
         );
 
-        _callAsPAUAllocator(
-            ctx,
+        _callAsAllocator(
             controller,
             abi.encodeCall(IPAUControllerLike.cctp_transfer, (usdcAmount, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM, 0))
         );
@@ -3215,7 +3192,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
             vm.prank(ctx.relayer);
             IALMProxyFreezableLike(XLayer.ALM_PROXY_FREEZABLE).doCall(ctx.vault, data);
         } else {
-            _callAsAgent(ctx.relayer, ctx.plannerAgent, ctx.agent, ctx.vault, data, 0);
+            _callAs(_spUsdtVaultSetter(ctx.vault), ctx.vault, data, 0);
         }
 
         assertEq(ISparkVaultV2Like(ctx.vault).vsr(), THREE_PCT_VSR);
@@ -3269,10 +3246,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
             vm.prank(ctx.relayer);
             ForeignController(ctx.controller).takeFromSparkVault(ctx.vault, v.depositAmount);
         } else {
-            _callAsAgent(
-                ctx.relayer,
-                ctx.plannerAgent,
-                ctx.agent,
+            _callAsAllocator(
                 ctx.controller,
                 abi.encodeCall(ISparkVaultController.sparkVault_take, (ctx.vault, v.depositAmount)),
                 0
@@ -3400,12 +3374,9 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         ( , ILayerZeroFacet.MessagingFee memory fee ) = ILayerZeroController(ctx.controller)
             .layerZero_quoteTransfer(ctx.oft, amount, destinationEndpointId);
 
-        _callAsAgent(
-            ctx.relayer,
-            ctx.plannerAgent,
-            ctx.agent,
-            ctx.controller,
-            abi.encodeCall(ILayerZeroController.layerZero_transfer, (ctx.oft, amount, destinationEndpointId)),
+        _callAsAllocator(
+                ctx.controller,
+                abi.encodeCall(ILayerZeroController.layerZero_transfer, (ctx.oft, amount, destinationEndpointId)),
             fee.nativeFee
         );
     }
@@ -3420,10 +3391,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         uint256 pauAssetOut = IERC20(assetOut).balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY);
         uint256 pauAssetIn  = IERC20(assetIn).balanceOf(Ethereum.SPUSDT_PAU_ALM_PROXY);
 
-        _callAsAgent(
-            Ethereum.ALM_RELAYER_MULTISIG,
-            Ethereum.PLANNER_ADMINISTERED_AGENT,
-            Ethereum.SLL_ADMINISTERED_AGENT,
+        _callAsAllocator(
             Ethereum.SLL_PAU_CONTROLLER,
             abi.encodeCall(
                 ISwapAssetController.swapAsset_initiateSwap,
@@ -3472,12 +3440,9 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
         v.susdsShares = IERC4626(Ethereum.SUSDS).previewDeposit(usdsAmount);
 
-        _callAsAgent(
-            ctx.relayer,
-            ctx.plannerAgent,
-            ctx.agent,
-            ctx.controller,
-            abi.encodeCall(IERC4626Controller.erc4626_deposit, (Ethereum.SUSDS, usdsAmount, v.susdsShares)),
+        _callAsAllocator(
+                ctx.controller,
+                abi.encodeCall(IERC4626Controller.erc4626_deposit, (Ethereum.SUSDS, usdsAmount, v.susdsShares)),
             0
         );
 
@@ -3518,12 +3483,9 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
         assertGt(v.usdsRedeemed, v.swapAmount * 1e12);  // Interest accrued
 
-        _callAsAgent(
-            ctx.relayer,
-            ctx.plannerAgent,
-            ctx.agent,
-            ctx.controller,
-            abi.encodeCall(IERC4626Controller.erc4626_redeem, (Ethereum.SUSDS, v.susdsShares, v.usdsRedeemed)),
+        _callAsAllocator(
+                ctx.controller,
+                abi.encodeCall(IERC4626Controller.erc4626_redeem, (Ethereum.SUSDS, v.susdsShares, v.usdsRedeemed)),
             0
         );
 
@@ -3549,10 +3511,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
             vm.prank(ctx.relayer);
             ForeignController(ctx.controller).transferAsset(ctx.asset, ctx.vault, amount);
         } else {
-            _callAsAgent(
-                ctx.relayer,
-                ctx.plannerAgent,
-                ctx.agent,
+            _callAsAllocator(
                 ctx.controller,
                 abi.encodeCall(ITransferAssetController.transferAsset_transfer, (ctx.asset, ctx.vault, amount)),
                 0
@@ -3626,14 +3585,13 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
             _depositAndWithdrawFromPSM3(1_000_000e6, domainChainId, legacyDomainController);
 
-            if (
-                domainChainId == ChainIdUtils.ArbitrumOne() ||
-                (isPostExecution && domainChainId == ChainIdUtils.Base())
-            ) {
-                address pauController = _getSLLPAUContext(domainChainId, isPostExecution).controller;
+            if (domainChainId == ChainIdUtils.ArbitrumOne() || domainChainId == ChainIdUtils.Base()) {
+                address pauController = domainChainId == ChainIdUtils.ArbitrumOne()
+                    ? Arbitrum.PAU_CONTROLLER
+                    : Base.PAU_CONTROLLER;
 
                 _bridgeUSDCToMainnet(500_000e6,     domainChainId, legacyDomainController);
-                _bridgeUSDCToMainnet_pau(500_000e6, domainChainId, pauController, isPostExecution);
+                _bridgeUSDCToMainnet_pau(500_000e6, domainChainId, pauController);
             } else {
                 _bridgeUSDCToMainnet(1_000_000e6, domainChainId, legacyDomainController);
             }
@@ -4617,47 +4575,6 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         return _getSparkLiquidityLayerContext(_getALMController(block.chainid));
     }
 
-    function _getSLLPAUContext(uint256 chainId) internal view returns (SLLPAUContext memory ctx) {
-        return _getSLLPAUContext(chainId, false);
-    }
-
-    function _getSLLPAUContext(uint256 chainId, bool isPostExecution) internal view returns (SLLPAUContext memory ctx) {
-        if (chainId == ChainIdUtils.ArbitrumOne()) {
-            // The 2026-12-03 spell makes the Spark Planner Administered Agent the only actor on the PAU Administered
-            // Agent; the Planner hot wallet is the actor on the Spark Planner Administered Agent.
-            return SLLPAUContext({
-                controller        : Arbitrum.PAU_CONTROLLER,
-                administeredAgent : Arbitrum.PAU_ADMINISTERED_AGENT,
-                allocator         : isPostExecution ? Arbitrum.PLANNER_WALLET : Arbitrum.ALM_RELAYER_MULTISIG,
-                revoker           : Arbitrum.ALM_FREEZER_MULTISIG,
-                plannerAgent      : isPostExecution ? Arbitrum.PLANNER_ADMINISTERED_AGENT : address(0)
-            });
-        } else if (chainId == ChainIdUtils.Base()) {
-            return SLLPAUContext({
-                controller        : Base.PAU_CONTROLLER,
-                administeredAgent : Base.PAU_ADMINISTERED_AGENT,
-                allocator         : Base.ALM_RELAYER_MULTISIG,
-                revoker           : Base.ALM_FREEZER_MULTISIG,
-                plannerAgent      : address(0)
-            });
-        }
-
-        revert("SLL/executing on unknown chain");
-    }
-
-    function _callAsPAUAllocator(SLLPAUContext memory ctx, address target, bytes memory data) internal returns (bytes memory) {
-        vm.prank(ctx.allocator);
-
-        if (ctx.plannerAgent == address(0)) {
-            return IAdministeredAgentLike(ctx.administeredAgent).call(target, data);
-        }
-
-        return IAdministeredAgentLike(ctx.plannerAgent).call(
-            ctx.administeredAgent,
-            abi.encodeCall(IAdministeredAgentLike.call, (target, data))
-        );
-    }
-
     function _getSpUsdtContext(uint256 chainId) internal pure returns (SpUsdtContext memory ctx) {
         if (chainId == ChainIdUtils.Ethereum()) {
             return SpUsdtContext({
@@ -4665,9 +4582,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
                 controller   : Ethereum.SPUSDT_PAU_CONTROLLER,
                 proxy        : Ethereum.SPUSDT_PAU_ALM_PROXY,
                 rateLimits   : IRateLimits(Ethereum.SPUSDT_PAU_RATE_LIMITS),
-                plannerAgent : Ethereum.PLANNER_ADMINISTERED_AGENT,
-                agent        : Ethereum.SPARK_ADMINISTERED_AGENT,
-                relayer      : Ethereum.ALM_RELAYER_MULTISIG,
+                relayer      : address(0),
                 vault        : Ethereum.SPARK_VAULT_V2_SPUSDT,
                 asset        : Ethereum.USDT,
                 oft          : Ethereum.USDT_OFT,
@@ -4679,9 +4594,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
                 controller   : Arbitrum.SPUSDT_PAU_CONTROLLER,
                 proxy        : Arbitrum.SPUSDT_PAU_ALM_PROXY,
                 rateLimits   : IRateLimits(Arbitrum.SPUSDT_PAU_RATE_LIMITS),
-                plannerAgent : Arbitrum.PLANNER_ADMINISTERED_AGENT,
-                agent        : Arbitrum.SPARK_ADMINISTERED_AGENT,
-                relayer      : Arbitrum.ALM_RELAYER_MULTISIG,
+                relayer      : address(0),
                 vault        : Arbitrum.SPARK_VAULT_V2_SPUSDT,
                 asset        : Arbitrum.USDT0,
                 oft          : Arbitrum.USDT_OFT,
@@ -4693,8 +4606,6 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
                 controller   : XLayer.ALM_CONTROLLER,
                 proxy        : XLayer.ALM_PROXY,
                 rateLimits   : IRateLimits(XLayer.ALM_RATE_LIMITS),
-                plannerAgent : address(0),
-                agent        : address(0),
                 relayer      : XLayer.ALM_RELAYER_MULTISIG,
                 vault        : XLayer.SPARK_VAULT_V2_SPUSDT,
                 asset        : XLayer.USDT0,
@@ -4763,21 +4674,13 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         return ILayerZero(oft).quoteSend(sendParams, false).nativeFee;
     }
 
-    function _callAsAgent(
-        address        relayer,
-        address        plannerAgent,
-        address        agent,
-        address        target,
-        bytes   memory data,
-        uint256        value
-    ) internal returns (bytes memory) {
-        vm.deal(relayer, value);
+    /// @dev The vault's setter, as on the current fork (the 2026-12-03 spell moves it to an administered agent).
+    function _spUsdtVaultSetter(address vault) internal view returns (address) {
+        ISparkVaultV2Like sparkVault = ISparkVaultV2Like(vault);
 
-        vm.prank(relayer);
-        return IAdministeredAgentLike(plannerAgent).call{ value: value }(
-            agent,
-            abi.encodeCall(IAdministeredAgentLike.call, (target, data))
-        );
+        require(sparkVault.getRoleMemberCount(sparkVault.SETTER_ROLE()) > 0, "SLL/no-vault-setter");
+
+        return sparkVault.getRoleMember(sparkVault.SETTER_ROLE(), 0);
     }
 
     function _toBytes32(address account) internal pure returns (bytes32) {
