@@ -28,14 +28,15 @@ after the spell. Three pieces make that hold without any test depending on anoth
   over RPC. No block explorer API is used, and the Solidity tests make no network calls for blocks or keys.
 
 ```bash
-python3 script/rate_limit_keys.py update --head                 # move every chain to its latest block
-python3 script/rate_limit_keys.py update --block Ethereum=<n>   # or move chosen chains to chosen blocks
+python3 script/rate_limit_keys.py update --time <unix>          # every chain's first block at or after a time
+python3 script/rate_limit_keys.py update --head                 # the same, for the latest time all chains reached
 python3 script/rate_limit_keys.py add --chain <chain> --controller <NAME>=<controller>  # list a new PAU
 python3 script/rate_limit_keys.py check                         # blocks and `pre` match, every PAU key is labelled
 python3 script/rate_limit_keys.py coverage                      # every label has its test, and vice versa
 ```
 
-For a new spell: move the checkpoint to the spell's fork blocks with `update`, label any new keys, and run the suite.
+Fork blocks are taken at one time on every chain (`check` allows 12s of difference), since cross-chain tests relay
+messages between forks. For a new spell: move the checkpoint to the spell's fork time with `update`, label any new keys, and run the suite.
 `update` keeps the spell's own `post` changes on top of the new `pre`. `test_PAU_rateLimitKeyFile_postKeysFollowFromSpell`
 prints any `post` key the spell adds or removes. Add a `post` test for each integration the spell onboards and remove the
 tests of those it offboards. Keys that are live before their integration can be used get a staged test that asserts why.

@@ -33,14 +33,16 @@ Commands (`--base <git ref>` overrides the base ref):
               List a controller under the RateLimits contract it reads from `rateLimits()` (at the fork block, or the
               chain's latest block if the controller is deployed later), creating the entry if needed. Run `update`
               next to fill its keys. A RateLimits contract that has no code at the fork block gets an empty `pre`.
-    update [--head] [--block <chain>=<block> ...]
-              Move the given chains (`--head`: every chain, to its latest block) to new fork blocks and rebuild every
-              `pre` set. Labels of keys that stay live are kept; new keys of PAU controllers are labelled "UNLABELED".
+    update [--time <unix> | --head] [--block <chain>=<block> ...]
+              Move the fork blocks and rebuild every `pre` set. `--time` takes each chain's first block at or after
+              that time (binary search over RPC); `--head` does so for the latest time every chain has reached;
+              `--block` sets a chain's block directly. Fork block timestamps may differ by at most 12s. Labels of keys that stay live are kept; new keys of PAU controllers are labelled "UNLABELED".
               `post` keeps the spell's own changes (keys it adds or removes relative to `pre`) on top of the new `pre`.
               The Solidity suite checks `post` against the spell's events and prints the expected set when it differs.
-    check     Fail if a chain has no fork block, a fork block is behind the base checkpoint, a `*PAU_CONTROLLER` of the
-              address registry (lib/spark-address-registry) is not listed, a `pre` set differs from the one derived as
-              above, or a key of a PAU controller is unlabelled.
+    check     Fail if a chain has no fork block, a fork block is behind the base checkpoint, the fork blocks'
+              timestamps differ by more than 12s, a `*PAU_CONTROLLER` of the address registry
+              (lib/spark-address-registry) is not listed, a `pre` set differs from the one derived as above, or a key
+              of a PAU controller is unlabelled.
     coverage  Fail unless every (chain, controller, label, phase) in the checkpoint has exactly one test named
               `test_<CHAIN>_<CONTROLLER>_<phase>_<FACET>_<INSTANCE>`, and no such test lacks an entry.
 
@@ -100,6 +102,11 @@ RANGE_MESSAGES      = (
     "block range", "range too", "range is too", "response size", "too many results", "more than 10000",
     "query returned more than", "max results", "logs limit", "limit exceeded", "exceeds max",
 )
+
+# Fork blocks must be taken at (nearly) the same time on every chain: cross-chain tests relay messages between forks, and
+# a fork whose clock is behind another's breaks time arithmetic (e.g. RateLimits' `block.timestamp - lastUpdated`). One
+# Ethereum slot is the most `update --time` can produce, as it takes each chain's first block at or after the time.
+MAX_FORK_SKEW_SECONDS = 12
 
 TEST_NAME = re.compile(r"^test_[A-Z0-9]+_[A-Z0-9_]+_(pre|post)_[A-Z0-9_]+$")
 
@@ -326,18 +333,66 @@ def registry_errors(data):
     ]
 
 
+def block_header(chain_id, block):
+    """(timestamp, number) of `block` (a number, or "latest")."""
+    tag = hex(block) if isinstance(block, int) else block
+    result, error = rpc(rpc_url(chain_id), "eth_getBlockByNumber", [tag, False])
+    if error is not None or not result:
+        fail(f"chain {chain_id}: eth_getBlockByNumber({tag}) failed: {error or 'no such block'}")
+    return int(result["timestamp"], 16), int(result["number"], 16)
+
+
+def first_block_at(timestamp_of, head, time):
+    """The first block in 0..`head` whose timestamp is at or after `time` (timestamps never decrease), or None."""
+    if timestamp_of(head) < time:
+        return None
+    low, high = 0, head
+    while low < high:
+        middle = (low + high) // 2
+        if timestamp_of(middle) >= time:
+            high = middle
+        else:
+            low = middle + 1
+    return low
+
+
+def blocks_at_time(time, heads):
+    blocks = {}
+    for chain_id, (_, head) in heads.items():
+        block = first_block_at(lambda number: block_header(chain_id, number)[0], head, time)
+        if block is None:
+            fail(f"chain {chain_id} has no block at or after {time} yet")
+        blocks[chain_id] = block
+    return blocks
+
+
+def skew_errors(blocks):
+    """Print each fork block's timestamp; errors if they differ by more than `MAX_FORK_SKEW_SECONDS`."""
+    timestamps = {chain_id: block_header(chain_id, block)[0] for chain_id, block in blocks.items()}
+    earliest   = min(timestamps.values())
+    for chain_id in sorted(timestamps, key=int):
+        print(f"chain {chain_id:>5}: block {blocks[chain_id]:>10}, timestamp {timestamps[chain_id]} "
+              f"(+{timestamps[chain_id] - earliest}s)")
+    skew = max(timestamps.values()) - earliest
+    if skew <= MAX_FORK_SKEW_SECONDS:
+        return []
+    return [f"fork block timestamps differ by {skew}s, more than {MAX_FORK_SKEW_SECONDS}s (use update --time <unix>)"]
+
+
 def lowered(phase_set):
     return {key.lower(): labels for key, labels in phase_set.items()}
 
 
 def parse_options(args, allowed):
-    options = {"base": "origin/master", "head": False, "blocks": {}, "chain": None, "controller": None}
+    options = {"base": "origin/master", "head": False, "time": None, "blocks": {}, "chain": None, "controller": None}
     while args:
         arg = args.pop(0)
         if arg == "--base" and "base" in allowed and args:
             options["base"] = args.pop(0)
         elif arg == "--head" and "head" in allowed:
             options["head"] = True
+        elif arg == "--time" and "time" in allowed and args and args[0].isdigit():
+            options["time"] = int(args.pop(0))
         elif arg == "--chain" and "chain" in allowed and args:
             options["chain"] = chain_id_of(args.pop(0))
         elif arg == "--controller" and "controller" in allowed and args and "=" in args[0]:
@@ -351,18 +406,30 @@ def parse_options(args, allowed):
 
 
 def cmd_update(args):
-    options = parse_options(args, {"base", "head", "block"})
-    data    = load_checkpoint()
-    base    = load_base(options["base"])
+    options = parse_options(args, {"base", "head", "time", "block"})
+    if options["head"] and options["time"] is not None:
+        fail("pass --head or --time, not both")
+    data = load_checkpoint()
+    base = load_base(options["base"])
+    time_blocks = {}
+    if options["head"] or options["time"] is not None:
+        heads = {chain_id: block_header(chain_id, "latest") for chain_id in CHAINS_BY_ID}
+        # --head: the latest time every chain has reached.
+        time  = options["time"] if options["time"] is not None else min(stamp for stamp, _ in heads.values())
+        print(f"fork time {time}")
+        time_blocks = blocks_at_time(time, heads)
     for chain_id in CHAINS_BY_ID:
         chain = data.setdefault(chain_id, {"block": 0, "rateLimits": {}})
-        if options["head"]:
-            chain["block"] = int(rpc(rpc_url(chain_id), "eth_blockNumber", [])[0], 16)
+        if chain_id in time_blocks:
+            chain["block"] = time_blocks[chain_id]
         if chain_id in options["blocks"]:
             chain["block"] = options["blocks"][chain_id]
         if not chain["block"]:
             fail(f"chain {chain_id} has no fork block (pass --block {chain_id}=<block>)")
         data[chain_id] = {"block": chain["block"], "rateLimits": chain.get("rateLimits", {})}
+    errors = skew_errors({chain_id: data[chain_id]["block"] for chain_id in CHAINS_BY_ID})
+    if errors:
+        fail(errors[0])
     for chain_id, rate_limits, entry in each_rate_limits(data):
         keys      = live_keys(chain_id, rate_limits, data[chain_id]["block"], base)
         old_pre   = lowered(entry.get("pre", {}))
@@ -427,6 +494,8 @@ def cmd_check(args):
             errors.append(f"chain {chain_id} has no fork block")
         elif block < base.get(chain_id, {}).get("block", 0):
             errors.append(f"chain {chain_id}: block {block} is behind the base checkpoint's {base[chain_id]['block']}")
+    if not errors:
+        errors += skew_errors({chain_id: data[chain_id]["block"] for chain_id in CHAINS_BY_ID})
     errors += registry_errors(data)
     if errors:
         for error in errors:

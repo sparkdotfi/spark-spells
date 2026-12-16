@@ -158,5 +158,27 @@ class GetLogsTest(unittest.TestCase):
         self.assertFalse(rlk.is_range_refusal("execution reverted"))
 
 
+class BlockAtTimeTest(unittest.TestCase):
+
+    def test_first_block_at_or_after(self):
+        # Several blocks per second, and a gap: blocks 0..9 at 100,100,100,101,101,105,105,105,106,110.
+        timestamps = [100, 100, 100, 101, 101, 105, 105, 105, 106, 110]
+        at = lambda time: rlk.first_block_at(timestamps.__getitem__, len(timestamps) - 1, time)
+        self.assertEqual(at(0), 0)
+        self.assertEqual(at(100), 0)
+        self.assertEqual(at(101), 3)
+        self.assertEqual(at(102), 5)   # In the gap: the next block.
+        self.assertEqual(at(105), 5)
+        self.assertEqual(at(110), 9)
+        self.assertIsNone(at(111))     # After the head.
+
+    def test_skew(self):
+        stamps = {"1": 1000, "10": 1012}
+        with mock.patch.object(rlk, "block_header", side_effect=lambda chain_id, block: (stamps[chain_id], block)):
+            self.assertEqual(rlk.skew_errors({"1": 1, "10": 2}), [])
+            stamps["10"] = 1013
+            self.assertEqual(len(rlk.skew_errors({"1": 1, "10": 2})), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
