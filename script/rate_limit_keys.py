@@ -29,13 +29,18 @@ network calls for keys.
 
 Commands (`--base <git ref>` overrides the base ref):
 
+    add --chain <chain> --controller <NAME>=<controller>
+              List a controller under the RateLimits contract it reads from `rateLimits()` (at the fork block, or the
+              chain's latest block if the controller is deployed later), creating the entry if needed. Run `update`
+              next to fill its keys. A RateLimits contract that has no code at the fork block gets an empty `pre`.
     update [--head] [--block <chain>=<block> ...]
               Move the given chains (`--head`: every chain, to its latest block) to new fork blocks and rebuild every
               `pre` set. Labels of keys that stay live are kept; new keys of PAU controllers are labelled "UNLABELED".
               `post` keeps the spell's own changes (keys it adds or removes relative to `pre`) on top of the new `pre`.
               The Solidity suite checks `post` against the spell's events and prints the expected set when it differs.
-    check     Fail if a chain has no fork block, a fork block is behind the base checkpoint, a `pre` set differs from the
-              one derived as above, or a key of a PAU controller is unlabelled.
+    check     Fail if a chain has no fork block, a fork block is behind the base checkpoint, a `*PAU_CONTROLLER` of the
+              address registry (lib/spark-address-registry) is not listed, a `pre` set differs from the one derived as
+              above, or a key of a PAU controller is unlabelled.
     coverage  Fail unless every (chain, controller, label, phase) in the checkpoint has exactly one test named
               `test_<CHAIN>_<CONTROLLER>_<phase>_<FACET>_<INSTANCE>`, and no such test lacks an entry.
 
@@ -69,6 +74,14 @@ CHAINS = {
     "Robinhood":   (4663,  "RH_RPC_URL",            None,                     "ROBINHOOD"),
     "XLayer":      (196,   "XLAYER_RPC_URL",        "https://rpc.xlayer.tech", "XLAYER"),
 }
+# ChainIdUtils name -> file in lib/spark-address-registry/src
+REGISTRY_FILES = {name: f"{name}.sol" for name in CHAINS}
+REGISTRY_FILES["ArbitrumOne"] = "Arbitrum.sol"
+REGISTRY_DIR = "lib/spark-address-registry/src"
+REGISTRY_PAU_CONTROLLER = re.compile(r"\b(\w*PAU_CONTROLLER)\s*=\s*(0x[0-9a-fA-F]{40})")
+RATE_LIMITS_SELECTOR = "0xf0921594"  # rateLimits()
+CONTROLLER_NAME = re.compile(r"^[A-Z0-9_]+$")
+
 CHAINS_BY_ID = {str(chain_id): (name, *rest) for name, (chain_id, *rest) in CHAINS.items()}
 
 TEST_NAME = re.compile(r"^test_[A-Z0-9]+_[A-Z0-9_]+_(pre|post)_[A-Z0-9_]+$")
@@ -157,20 +170,21 @@ def get_logs(url, address, from_block, to_block):
     return get_logs(url, address, from_block, middle) + get_logs(url, address, middle + 1, to_block)
 
 
+def has_code(url, address, block):
+    code, error = rpc(url, "eth_getCode", [address, hex(block)])
+    if error is not None:
+        fail(f"eth_getCode failed for {address} at block {block}: {error}")
+    return code not in ("0x", "0x0")
+
+
 def deployment_block(url, address, block):
     """First block at which `address` has code. No logs can predate it, and some providers refuse wide log ranges."""
-    def has_code(number):
-        code, error = rpc(url, "eth_getCode", [address, hex(number)])
-        if error is not None:
-            fail(f"eth_getCode failed for {address} at block {number}: {error}")
-        return code not in ("0x", "0x0")
-
-    if not has_code(block):
+    if not has_code(url, address, block):
         fail(f"{address} has no code at block {block}")
     low, high = 0, block
     while low < high:
         middle = (low + high) // 2
-        if has_code(middle):
+        if has_code(url, address, middle):
             high = middle
         else:
             low = middle + 1
@@ -213,8 +227,39 @@ def live_keys(chain_id, rate_limits, block, base):
         keys = {key.lower() for key in base_entry.get("pre", {})}
         print(f"{chain_id} {rate_limits}: base checkpoint at {start}, logs {start + 1}..{block}")
         return keys if start == block else apply_logs(keys, get_logs(url, rate_limits, start + 1, block))
+    if not has_code(url, rate_limits, block):
+        # Deployed after the fork block: nothing is live before the spell, and `post` lists what the spell sets.
+        print(f"{chain_id} {rate_limits}: not deployed at {block}, no keys")
+        return set()
     print(f"{chain_id} {rate_limits}: not in the base checkpoint, logs from deployment to {block}")
     return apply_logs(set(), get_logs(url, rate_limits, deployment_block(url, rate_limits, block), block))
+
+
+def registry_pau_controllers():
+    """(chain id, registry constant name, controller) for every `*PAU_CONTROLLER` in the address registry."""
+    controllers = []
+    for name, (chain_id, *_) in CHAINS.items():
+        path = os.path.join(ROOT, REGISTRY_DIR, REGISTRY_FILES[name])
+        if not os.path.exists(path):
+            continue
+        with open(path) as f:
+            for constant, address in REGISTRY_PAU_CONTROLLER.findall(f.read()):
+                controllers.append((str(chain_id), constant, address))
+    return controllers
+
+
+def registry_errors(data):
+    listed = {
+        (chain_id, address.lower())
+        for chain_id, _, entry in each_rate_limits(data)
+        for address in entry.get("controllers", {}).values()
+    }
+    return [
+        f"chain {chain_id}: registry {constant} {address} is not in the checkpoint "
+        f"(run: rate_limit_keys.py add --chain {chain_id} --controller <NAME>={address})"
+        for chain_id, constant, address in registry_pau_controllers()
+        if (chain_id, address.lower()) not in listed
+    ]
 
 
 def lowered(phase_set):
@@ -222,13 +267,17 @@ def lowered(phase_set):
 
 
 def parse_options(args, allowed):
-    options = {"base": "origin/master", "head": False, "blocks": {}}
+    options = {"base": "origin/master", "head": False, "blocks": {}, "chain": None, "controller": None}
     while args:
         arg = args.pop(0)
         if arg == "--base" and "base" in allowed and args:
             options["base"] = args.pop(0)
         elif arg == "--head" and "head" in allowed:
             options["head"] = True
+        elif arg == "--chain" and "chain" in allowed and args:
+            options["chain"] = chain_id_of(args.pop(0))
+        elif arg == "--controller" and "controller" in allowed and args and "=" in args[0]:
+            options["controller"] = args.pop(0).split("=", 1)
         elif arg == "--block" and "block" in allowed and args and "=" in args[0]:
             chain, block = args.pop(0).split("=", 1)
             options["blocks"][chain_id_of(chain)] = int(block)
@@ -270,6 +319,39 @@ def cmd_update(args):
     write_checkpoint(data)
 
 
+def cmd_add(args):
+    options = parse_options(args, {"chain", "controller"})
+    if options["chain"] is None or options["controller"] is None:
+        fail("usage: add --chain <chain> --controller <NAME>=<controller>")
+    chain_id      = options["chain"]
+    name, address = options["controller"]
+    if not CONTROLLER_NAME.match(name) or name == LEGACY_CONTROLLER:
+        fail(f"controller name {name!r} must match [A-Z0-9_]+ and not be {LEGACY_CONTROLLER}")
+    if not re.fullmatch(r"0x[0-9a-fA-F]{40}", address):
+        fail(f"{address!r} is not an address")
+    data  = load_checkpoint()
+    chain = data.get(chain_id)
+    if not chain or not chain.get("block"):
+        fail(f"chain {chain_id} has no fork block")
+    for _, rate_limits, entry in each_rate_limits({chain_id: chain}):
+        for other_name, other in entry.get("controllers", {}).items():
+            if other_name == name or other.lower() == address.lower():
+                fail(f"{other_name} {other} is already listed under {rate_limits}")
+    # Read at the fork block if the controller exists there, else at the chain's latest block (deployed later).
+    url   = rpc_url(chain_id)
+    block = hex(chain["block"]) if has_code(url, address, chain["block"]) else "latest"
+    result, error = rpc(url, "eth_call", [{"to": address, "data": RATE_LIMITS_SELECTOR}, block])
+    if error is not None or not result or len(result) != 66:
+        fail(f"{address}.rateLimits() failed at {block}: {error or result}")
+    rate_limits = "0x" + result[-40:]
+    existing    = {k.lower(): k for k in chain.setdefault("rateLimits", {})}
+    key         = existing.get(rate_limits.lower(), rate_limits)  # A shared RateLimits keeps its listed spelling.
+    entry    = chain["rateLimits"].setdefault(key, {"controllers": {}, "pre": {}, "post": {}})
+    entry["controllers"][name] = address
+    write_checkpoint(data)
+    print(f"{chain_id}: {name} {address} uses RateLimits {key}; run update to fill its keys")
+
+
 def cmd_check(args):
     options = parse_options(args, {"base"})
     data    = load_checkpoint()
@@ -281,6 +363,7 @@ def cmd_check(args):
             errors.append(f"chain {chain_id} has no fork block")
         elif block < base.get(chain_id, {}).get("block", 0):
             errors.append(f"chain {chain_id}: block {block} is behind the base checkpoint's {base[chain_id]['block']}")
+    errors += registry_errors(data)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)
@@ -363,7 +446,7 @@ def cmd_coverage(args):
 
 
 def main():
-    commands = {"update": cmd_update, "check": cmd_check, "coverage": cmd_coverage}
+    commands = {"add": cmd_add, "update": cmd_update, "check": cmd_check, "coverage": cmd_coverage}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         fail(f"usage: {sys.argv[0]} {{{'|'.join(commands)}}} [options]")
     commands[sys.argv[1]](sys.argv[2:])

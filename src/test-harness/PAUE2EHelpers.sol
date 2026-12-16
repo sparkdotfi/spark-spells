@@ -149,11 +149,11 @@ abstract contract PAUE2EHelpers is SpellRunner {
 
     /// @dev Every controller in the key file uses the RateLimits contract it is listed under, before and after the spell.
     function test_PAU_rateLimitKeyFile_controllersUseTheirRateLimits() external {
-        _assertControllersUseTheirRateLimits();
+        _assertControllersUseTheirRateLimits(PRE);
 
         _executeAllPayloadsAndBridges();
 
-        _assertControllersUseTheirRateLimits();
+        _assertControllersUseTheirRateLimits(POST);
     }
 
     /// @dev The `post` key sets are the `pre` key sets with the spell's `RateLimitDataSet` events applied.
@@ -210,13 +210,15 @@ abstract contract PAUE2EHelpers is SpellRunner {
         _assertIntegrationsHaveLabels(POST);
     }
 
-    function _assertControllersUseTheirRateLimits() internal {
+    function _assertControllersUseTheirRateLimits(string memory phase) internal {
         KeyFileRateLimits[] memory entries = _keyFileRateLimits();
 
         for (uint256 i; i < entries.length; ++i) {
             chainData[entries[i].chainId].domain.selectFork();
 
             for (uint256 j; j < entries[i].controllers.length; ++j) {
+                if (_notDeployedYet(entries[i].controllers[j], entries[i].controllerNames[j], phase)) continue;
+
                 assertEq(
                     IController(entries[i].controllers[j]).rateLimits(),
                     entries[i].rateLimits,
@@ -236,6 +238,8 @@ abstract contract PAUE2EHelpers is SpellRunner {
             for (uint256 j; j < entries[i].controllers.length; ++j) {
                 if (_eq(entries[i].controllerNames[j], LEGACY_CONTROLLER)) continue;  // Not a PAU: no integrations.
 
+                if (_notDeployedYet(entries[i].controllers[j], entries[i].controllerNames[j], phase)) continue;
+
                 IController.Integration[] memory integrations = IController(entries[i].controllers[j]).integrations();
 
                 for (uint256 k; k < integrations.length; ++k) {
@@ -251,6 +255,16 @@ abstract contract PAUE2EHelpers is SpellRunner {
                 }
             }
         }
+    }
+
+    /// @dev A controller listed in the checkpoint may be deployed after the fork block, by the spell or before it
+    ///      executes; it must exist once the spell has executed.
+    function _notDeployedYet(address controller, string memory name, string memory phase) internal view returns (bool) {
+        if (controller.code.length != 0) return false;
+
+        require(_eq(phase, PRE), string.concat("PAUE2E/controller-not-deployed-after-spell: ", name));
+
+        return true;
     }
 
     function _hasFacetLabel(
