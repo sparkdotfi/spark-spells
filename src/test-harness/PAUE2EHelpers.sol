@@ -24,15 +24,9 @@ import { ITransferAssetController } from "diamond-pau/src/facets/transfer-asset/
 import { Domain, DomainHelpers } from "xchain-helpers/testing/Domain.sol";
 import { RecordedLogs }          from "xchain-helpers/testing/utils/RecordedLogs.sol";
 
+import { ISparkVaultV2Like } from "../interfaces/Interfaces.sol";
+
 import { SpellRunner } from "./SpellRunner.sol";
-
-interface IPAUSparkVaultLike {
-
-    function TAKER_ROLE() external view returns (bytes32);
-
-    function hasRole(bytes32 role, address account) external view returns (bool);
-
-}
 
 /// @dev pau-administered-agent: its actors may make it call any target.
 interface IPAUAgentLike {
@@ -497,7 +491,7 @@ abstract contract PAUE2EHelpers is SpellRunner {
 
     function _assertSparkVaultTakerNotGranted(address controller, address sparkVault) internal view {
         assertFalse(
-            IPAUSparkVaultLike(sparkVault).hasRole(IPAUSparkVaultLike(sparkVault).TAKER_ROLE(), IController(controller).proxy()),
+            ISparkVaultV2Like(sparkVault).hasRole(ISparkVaultV2Like(sparkVault).TAKER_ROLE(), IController(controller).proxy()),
             "PAUE2E/spark-vault-taker-already-granted"
         );
     }

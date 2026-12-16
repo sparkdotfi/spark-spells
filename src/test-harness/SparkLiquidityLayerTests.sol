@@ -13,7 +13,8 @@ import { ISparkVaultController }    from "diamond-pau/src/facets/spark-vault/ISp
 import { ISwapAssetController }     from "diamond-pau/src/facets/swap-asset/ISwapAssetController.sol";
 import { ITransferAssetController } from "diamond-pau/src/facets/transfer-asset/ITransferAssetController.sol";
 
-import { IController } from "diamond-pau/src/interfaces/IController.sol";
+import { ICCTPController } from "diamond-pau/src/facets/cctp/ICCTPController.sol";
+import { IController }     from "diamond-pau/src/interfaces/IController.sol";
 
 import { IMetaMorpho, MarketParams, Id } from "metamorpho/interfaces/IMetaMorpho.sol";
 
@@ -134,24 +135,6 @@ interface IMainnetControllerV9Like {
     function withdrawERC4626(address vault, uint256 amount) external returns (uint256 shares);
 
     function maxSlippages(address) external view returns (uint256);
-
-}
-
-interface IPAUControllerLike {
-
-    function cctp_getToDomainRateLimitKey(uint32 destinationDomain)
-        external
-        pure
-        returns (bytes32 key);
-
-    function cctp_toCCTPRateLimitKey() external pure returns (bytes32 key);
-
-    function cctp_transfer(uint256 usdcAmount, uint32 destinationDomain, uint64 feeCapRate)
-        external;
-
-    function proxy() external returns (address);
-
-    function rateLimits() external returns (address);
 
 }
 
@@ -2377,20 +2360,6 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         _lastMainnetTimestamp = block.timestamp;
     }
 
-    function _increasedRateLimit(IRateLimits rateLimits, bytes32 key, uint256 limitBefore, uint256 amount)
-        internal view returns (uint256)
-    {
-        if (limitBefore == type(uint256).max) return type(uint256).max;
-
-        uint256 maxAmount = rateLimits.getRateLimitData(key).maxAmount;
-
-        return limitBefore + amount > maxAmount ? maxAmount : limitBefore + amount;
-    }
-
-    function _decreasedRateLimit(uint256 limitBefore, uint256 amount) internal pure returns (uint256) {
-        return limitBefore == type(uint256).max ? type(uint256).max : limitBefore - amount;
-    }
-
     function _mintUSDSAndSwapToUSDC(uint256 usdcAmount, address controller)
         internal onChain(ChainIdUtils.Ethereum())
     {
@@ -2670,50 +2639,15 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
         chainData[domainId].domain.selectFork();
 
-        IERC20 usdc = IERC20(Ethereum.USDC);
-
-        address domainAlmProxy = IPAUControllerLike(controller).proxy();
-
-        uint256 domainUsdcProxyBalance = domainUsdc.balanceOf(domainAlmProxy);
-
-        assertEq(domainUsdc.balanceOf(domainAlmProxy), domainUsdcProxyBalance);
-
-        skip(1 days);  // Skip 1 day to allow for the rate limit to be refilled
-
-        IRateLimits rateLimits = IRateLimits(IPAUControllerLike(controller).rateLimits());
-
-        uint256 cctpLimit = rateLimits.getCurrentRateLimit(
-            IPAUControllerLike(controller).cctp_toCCTPRateLimitKey()
-        );
-        uint256 domainLimit = rateLimits.getCurrentRateLimit(
-            IPAUControllerLike(controller).cctp_getToDomainRateLimitKey(CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM)
-        );
-
-        _callAsAllocator(
-            controller,
-            abi.encodeCall(IPAUControllerLike.cctp_transfer, (usdcAmount, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM, 0))
-        );
-
-        assertEq(domainUsdc.balanceOf(domainAlmProxy), domainUsdcProxyBalance - usdcAmount);
-
-        assertEq(
-            rateLimits.getCurrentRateLimit(IPAUControllerLike(controller).cctp_toCCTPRateLimitKey()),
-            cctpLimit != type(uint256).max ? cctpLimit - usdcAmount : type(uint256).max
-        );
-        assertEq(
-            rateLimits.getCurrentRateLimit(
-                IPAUControllerLike(controller).cctp_getToDomainRateLimitKey(CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM)
-            ),
-            domainLimit != type(uint256).max ? domainLimit - usdcAmount : type(uint256).max
-        );
+        _cctpTransferToEthereum_pau(controller, domainUsdc, usdcAmount);
 
         chainData[ChainIdUtils.Ethereum()].domain.selectFork();
 
         _syncMainnetTimestamp();
 
-        uint256 mainnetUsdcProxyBalance = usdc.balanceOf(Ethereum.ALM_PROXY);
+        IERC20 usdc = IERC20(Ethereum.USDC);
 
-        assertEq(usdc.balanceOf(Ethereum.ALM_PROXY), mainnetUsdcProxyBalance);
+        uint256 mainnetUsdcProxyBalance = usdc.balanceOf(Ethereum.ALM_PROXY);
 
         // FIXME: this is a workaround for the storage/fork issue (https://github.com/foundry-rs/foundry/issues/10296), switch back to _relayMessageOverBridges() when fixed
         //_relayMessageOverBridges();
@@ -2723,6 +2657,31 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         _syncMainnetTimestamp();
 
         assertEq(usdc.balanceOf(Ethereum.ALM_PROXY), mainnetUsdcProxyBalance + usdcAmount);
+    }
+
+    /// @dev Must be called on the controller's chain.
+    function _cctpTransferToEthereum_pau(address controller, IERC20 usdc, uint256 usdcAmount) internal {
+        address proxy        = IController(controller).proxy();
+        uint256 proxyBalance = usdc.balanceOf(proxy);
+
+        skip(1 days);  // Skip 1 day to allow for the rate limit to be refilled
+
+        address rateLimits = IController(controller).rateLimits();
+        bytes32 cctpKey    = ICCTPController(controller).cctp_toCCTPRateLimitKey();
+        bytes32 domainKey  = ICCTPController(controller).cctp_getToDomainRateLimitKey(CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM);
+
+        uint256 cctpLimit   = IRateLimits(rateLimits).getCurrentRateLimit(cctpKey);
+        uint256 domainLimit = IRateLimits(rateLimits).getCurrentRateLimit(domainKey);
+
+        _callAsAllocator(
+            controller,
+            abi.encodeCall(ICCTPController.cctp_transfer, (usdcAmount, CCTPForwarder.DOMAIN_ID_CIRCLE_ETHEREUM, 0))
+        );
+
+        assertEq(usdc.balanceOf(proxy), proxyBalance - usdcAmount);
+
+        _assertDecreased(rateLimits, cctpKey,   cctpLimit,   usdcAmount);
+        _assertDecreased(rateLimits, domainKey, domainLimit, usdcAmount);
     }
 
     function _swapUSDCToUSDSAndBurn(uint256 usdcAmount, address controller) internal {
@@ -2750,8 +2709,8 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         assertEq(usdc.balanceOf(Ethereum.ALM_PROXY), mainnetUsdcProxyBalance - usdcAmount);
 
         // Increases are capped at maxAmount.
-        assertEq(rateLimits.getCurrentRateLimit(swapKey), _increasedRateLimit(rateLimits, swapKey, swapLimit, usdcAmount));
-        assertEq(rateLimits.getCurrentRateLimit(mintKey), _increasedRateLimit(rateLimits, mintKey, mintLimit, usdcAmount * 1e12));
+        _assertIncreased(address(rateLimits), swapKey, swapLimit, usdcAmount);
+        _assertIncreased(address(rateLimits), mintKey, mintLimit, usdcAmount * 1e12);
     }
 
     function _testMorphoVaultCreation(
@@ -3167,7 +3126,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
             );
         }
 
-        assertEq(ctx.rateLimits.getCurrentRateLimit(takeKey), _decreasedRateLimit(takeLimit, v.depositAmount));
+        _assertDecreased(address(ctx.rateLimits), takeKey, takeLimit, v.depositAmount);
 
         assertEq(IERC20(ctx.asset).balanceOf(ctx.vault), vaultBalance - v.depositAmount);
         assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy), proxyBalance + v.depositAmount);
@@ -3195,7 +3154,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
         _spUsdtE2ELayerZeroTransfer(ctx, LZ_EID_ETHEREUM, v.depositAmount);
 
-        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey), _decreasedRateLimit(transferLimit, v.depositAmount));
+        _assertDecreased(address(ctx.rateLimits), transferKey, transferLimit, v.depositAmount);
 
         // USDT0 is burned on the source chain.
         assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy), proxyBalance - v.depositAmount);
@@ -3242,7 +3201,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
         _spUsdtE2ELayerZeroTransfer(ctx, destination.endpointId, amount);
 
-        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey), _decreasedRateLimit(transferLimit, amount));
+        _assertDecreased(address(ctx.rateLimits), transferKey, transferLimit, amount);
 
         // USDT is locked in the OFT adapter on Ethereum.
         assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy), proxyBalance   - amount);
@@ -3326,10 +3285,10 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         IRateLimits sllRateLimits = IRateLimits(Ethereum.SLL_PAU_RATE_LIMITS);
         IRateLimits pauRateLimits = IRateLimits(Ethereum.SPUSDT_PAU_RATE_LIMITS);
 
-        assertEq(sllRateLimits.getCurrentRateLimit(limits.initiateKey),        _decreasedRateLimit(limits.initiateLimit, amountOut));
-        assertEq(sllRateLimits.getCurrentRateLimit(limits.reverseInitiateKey), _increasedRateLimit(sllRateLimits, limits.reverseInitiateKey, limits.reverseInitiateLimit, amountIn));
-        assertEq(pauRateLimits.getCurrentRateLimit(limits.completeKey),        _decreasedRateLimit(limits.completeLimit, amountIn));
-        assertEq(pauRateLimits.getCurrentRateLimit(limits.reverseCompleteKey), _increasedRateLimit(pauRateLimits, limits.reverseCompleteKey, limits.reverseCompleteLimit, amountOut));
+        _assertDecreased(address(sllRateLimits), limits.initiateKey, limits.initiateLimit, amountOut);
+        _assertIncreased(address(sllRateLimits), limits.reverseInitiateKey, limits.reverseInitiateLimit, amountIn);
+        _assertDecreased(address(pauRateLimits), limits.completeKey, limits.completeLimit, amountIn);
+        _assertIncreased(address(pauRateLimits), limits.reverseCompleteKey, limits.reverseCompleteLimit, amountOut);
     }
 
     function _spUsdtE2EAssertSwapRateLimitsRecharged() internal view {
@@ -3360,7 +3319,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
             0
         );
 
-        assertEq(ctx.rateLimits.getCurrentRateLimit(depositKey), _decreasedRateLimit(depositLimit, usdsAmount));
+        _assertDecreased(address(ctx.rateLimits), depositKey, depositLimit, usdsAmount);
 
         assertEq(IERC20(Ethereum.USDS).balanceOf(ctx.proxy),    usdsBalance  - usdsAmount);
         assertEq(IERC4626(Ethereum.SUSDS).balanceOf(ctx.proxy), susdsBalance + v.susdsShares);
@@ -3403,8 +3362,8 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
             0
         );
 
-        assertEq(ctx.rateLimits.getCurrentRateLimit(withdrawKey), _decreasedRateLimit(withdrawLimit, v.usdsRedeemed));
-        assertEq(ctx.rateLimits.getCurrentRateLimit(depositKey),  _increasedRateLimit(ctx.rateLimits, depositKey, depositLimit, v.usdsRedeemed));
+        _assertDecreased(address(ctx.rateLimits), withdrawKey, withdrawLimit, v.usdsRedeemed);
+        _assertIncreased(address(ctx.rateLimits), depositKey, depositLimit, v.usdsRedeemed);
 
         assertEq(IERC20(Ethereum.USDS).balanceOf(ctx.proxy),    usdsBalance  + v.usdsRedeemed);
         assertEq(IERC4626(Ethereum.SUSDS).balanceOf(ctx.proxy), susdsBalance - v.susdsShares);
@@ -3432,7 +3391,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
             );
         }
 
-        assertEq(ctx.rateLimits.getCurrentRateLimit(transferKey), _decreasedRateLimit(transferLimit, amount));
+        _assertDecreased(address(ctx.rateLimits), transferKey, transferLimit, amount);
 
         assertEq(IERC20(ctx.asset).balanceOf(ctx.proxy), proxyBalance - amount);
         assertEq(IERC20(ctx.asset).balanceOf(ctx.vault), vaultBalance + amount);
@@ -4554,66 +4513,15 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         return bytes32(uint256(uint160(account)));
     }
 
-    // TODO: MDL, seems like unnecessary overload bloat.
-    function _assertRateLimit(
-       address              rateLimits,
-       bytes32              key,
-       RateLimitData memory data
-    ) internal view {
-        IRateLimits.RateLimitData memory rateLimit = IRateLimits(rateLimits).getRateLimitData(key);
-
-        _assertRateLimit(
-            rateLimits,
-            key,
-            data.maxAmount,
-            data.slope,
-            rateLimit.lastAmount,
-            rateLimit.lastUpdated
-        );
+    function _assertRateLimit(address rateLimits, bytes32 key, RateLimitData memory data) internal view {
+        _assertRateLimit(rateLimits, key, data.maxAmount, data.slope);
     }
 
-    function _assertRateLimit(
-       address rateLimits,
-       bytes32 key,
-       uint256 maxAmount,
-       uint256 slope
-    ) internal view {
-        IRateLimits.RateLimitData memory rateLimit = IRateLimits(rateLimits).getRateLimitData(key);
-
-        _assertRateLimit(
-            rateLimits,
-            key,
-            maxAmount,
-            slope,
-            rateLimit.lastAmount,
-            rateLimit.lastUpdated
-        );
+    function _assertUnlimitedRateLimit(address rateLimits, bytes32 key) internal view {
+        _assertRateLimit(rateLimits, key, type(uint256).max, 0);
     }
 
-    function _assertUnlimitedRateLimit(
-       address rateLimits,
-       bytes32 key
-    ) internal view {
-        IRateLimits.RateLimitData memory rateLimit = IRateLimits(rateLimits).getRateLimitData(key);
-
-        _assertRateLimit(
-            rateLimits,
-            key,
-            type(uint256).max,
-            0,
-            rateLimit.lastAmount,
-            rateLimit.lastUpdated
-        );
-    }
-
-    function _assertRateLimit(
-       address rateLimits,
-       bytes32 key,
-       uint256 maxAmount,
-       uint256 slope,
-       uint256 lastAmount,
-       uint256 lastUpdated
-    ) internal view {
+    function _assertRateLimit(address rateLimits, bytes32 key, uint256 maxAmount, uint256 slope) internal view {
         IRateLimits.RateLimitData memory rateLimit = IRateLimits(rateLimits).getRateLimitData(key);
 
         assertEq(rateLimit.maxAmount, maxAmount);
