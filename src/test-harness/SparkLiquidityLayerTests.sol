@@ -479,8 +479,6 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
         assertEq(rateLimitKeys.length, 0, "Rate limit keys not fully covered");
 
-        vm.recordLogs();  // Used to get events from rate limits after execution
-
         _executeMainnetPayload();
 
         rateLimitKeys = _getRateLimitKeys({ isPostExecution: true });
@@ -2369,90 +2367,6 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         assertEq(claimed18_,     claimed18);
     }
 
-    /// @dev Logs up to and including `toBlock`, so the result reflects the forked state rather than the chain's head.
-    function _getEvents(
-        uint256 chainId,
-        address target,
-        bytes32 topic0,
-        uint256 toBlock
-    )
-        internal returns (VmSafe.EthGetLogs[] memory logs)
-    {
-        string memory apiKey = vm.envString("ETHERSCAN_API_KEY");
-
-        require(toBlock != 0, "SLL/no-toBlock");
-
-        string memory url = string(
-            abi.encodePacked(
-                "https://api.etherscan.io/v2/api?",
-                "chainid=",
-                vm.toString(chainId),
-                "&module=logs&action=getLogs",
-                "&fromBlock=0",
-                "&toBlock=",
-                vm.toString(toBlock),
-                "&address=",
-                vm.toString(target),
-                "&page=1",
-                "&offset=1000",
-                "&apikey=",
-                apiKey
-            )
-        );
-
-        if (topic0 != 0) {
-            url = string(abi.encodePacked(url, "&topic0=", vm.toString(topic0)));
-        }
-
-        string[] memory inputs = new string[](8);
-        inputs[0] = "curl";
-        inputs[1] = "-s";
-        inputs[2] = "--request";
-        inputs[3] = "GET";
-        inputs[4] = "--url";
-        inputs[5] = url;
-        inputs[6] = "--header";
-        inputs[7] = "accept: application/json";
-
-        string memory response;
-
-        for (uint256 i; i < 10; i++) {
-            response = string(vm.ffi(inputs));
-
-            if (_isEqual(vm.parseJsonString(response, string(abi.encodePacked(".message"))), "NOTOK")) {
-                vm.sleep(1000);  // Prevent rate limiting from Etherscan (5 calls/second)
-                continue;
-            }
-
-            break;
-        }
-
-        // Get Result Array Length
-        uint256 i = 0;
-        for(; i < 1000; i++) {
-            try vm.parseJsonAddress(response, string(abi.encodePacked(".result[", vm.toString(i), "].address"))) {
-            } catch {
-                logs = new VmSafe.EthGetLogs[](i);
-                break;
-            }
-        }
-
-        for(uint256 j; j < i; ++j) {
-            // Set unused fields to 0 to save computation
-            logs[j] = VmSafe.EthGetLogs({
-                emitter:          vm.parseJsonAddress(response,      string(abi.encodePacked(".result[", vm.toString(j), "].address"))),
-                topics:           vm.parseJsonBytes32Array(response, string(abi.encodePacked(".result[", vm.toString(j), "].topics"))),
-                data:             vm.parseJsonBytes(response,        string(abi.encodePacked(".result[", vm.toString(j), "].data"))),
-                blockNumber:      uint64(0),
-                blockHash:        bytes32(0),
-                transactionHash:  bytes32(0),
-                transactionIndex: uint64(0),
-                logIndex:         uint8(0),
-                removed:          false
-            });
-        }
-    }
-
     // Cross-chain E2E Steps
 
     function _syncMainnetTimestamp() internal {
@@ -3914,46 +3828,13 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
     /*** Data populating helper functions                                                       ***/
     /**********************************************************************************************/
 
-    function _getRateLimitKeys(bool isPostExecution) internal returns (bytes32[] memory rateLimitKeys) {
-        bytes32[] memory topics = new bytes32[](1);
-        topics[0] = IRateLimits.RateLimitDataSet.selector;
-
+    /// @dev The legacy controller's live keys, from the spell's committed rate limit key file (see `PAUE2EHelpers`).
+    function _getRateLimitKeys(bool isPostExecution) internal view returns (bytes32[] memory) {
         address rateLimits = address(_getSparkLiquidityLayerContext().rateLimits);
 
-        VmSafe.EthGetLogs[] memory allLogs = _getEvents(block.chainid, rateLimits, topics[0], _forkBlocks[block.chainid]);
+        require(_keyFileListsRateLimits(block.chainid, rateLimits), "SLL/rate-limits-not-in-key-file");
 
-        rateLimitKeys = new bytes32[](0);
-
-        // Collect unique keys from topics[1] (`key`)
-        for (uint256 i = 0; i < allLogs.length; ++i) {
-            if (allLogs[i].topics.length <= 1) continue;
-
-            ( uint256 maxAmount, , , ) = abi.decode(allLogs[i].data, (uint256,uint256,uint256,uint256));
-
-            // If the last event has a max amount of 0, remove the key and
-            // consider the rate limit as offboarded
-            rateLimitKeys = maxAmount == 0
-                ? _removeIfContaining(rateLimitKeys, allLogs[i].topics[1])
-                : _appendIfNotContaining(rateLimitKeys, allLogs[i].topics[1]);
-        }
-
-        // Collects all new logs from rate limits after spell is executed
-        if (isPostExecution) {
-            VmSafe.Log[] memory newLogs = vm.getRecordedLogs();
-
-            for (uint256 i = 0; i < newLogs.length; ++i) {
-                if (newLogs[i].emitter != rateLimits) continue;
-                if (newLogs[i].topics[0] != IRateLimits.RateLimitDataSet.selector) continue;
-
-                ( uint256 maxAmount, , , ) = abi.decode(newLogs[i].data, (uint256,uint256,uint256,uint256));
-
-                // If the last event has a max amount of 0, remove the key and
-                // consider the rate limit as offboarded
-                rateLimitKeys = maxAmount == 0
-                    ? _removeIfContaining(rateLimitKeys, newLogs[i].topics[1])
-                    : _appendIfNotContaining(rateLimitKeys, newLogs[i].topics[1]);
-            }
-        }
+        return _keys(_keyFileEntries(isPostExecution ? POST : PRE), block.chainid, rateLimits);
     }
 
     function _getPreExecutionIntegrationsMainnet() internal view returns (SLLIntegration[] memory integrations) {
@@ -4779,20 +4660,10 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         if (value.slope * 1 days / 10 ** decimals == 0) revert("Slope below one unit per day");
     }
 
-    function _appendIfNotContaining(bytes32[] memory array, bytes32 value) internal pure returns (bytes32[] memory newArray) {
-        if (_contains(array, value)) return array;
-
-        newArray = new bytes32[](array.length + 1);
-
-        for (uint256 i = 0; i < array.length; ++i) {
-            newArray[i] = array[i];
-        }
-
-        newArray[array.length] = value;
-    }
-
     function _removeAndReturnFound(bytes32[] memory array, bytes32 value) internal pure returns (bytes32[] memory newArray, bool found) {
-        // Assume `array` was built using `_appendIfNotContaining`.
+        // Assumes `array` has no duplicates.
+        if (array.length == 0) return (array, false);
+
         newArray = new bytes32[](array.length - 1);
 
         uint256 writeIndex = 0;
@@ -4814,10 +4685,6 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         bool found;
         (newArray, found) = _removeAndReturnFound(array, value);
         assertTrue(found, "Value not found in array");
-    }
-
-    function _removeIfContaining(bytes32[] memory array, bytes32 value) internal pure returns (bytes32[] memory newArray) {
-        ( newArray, ) = _removeAndReturnFound(array, value);
     }
 
     // Removes every non-zero key in `keys` from `rateLimitKeys`, asserting each one was present.

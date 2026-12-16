@@ -113,6 +113,10 @@ abstract contract PAUE2EHelpers is SpellRunner {
     string internal constant PRE  = "pre";
     string internal constant POST = "post";
 
+    // Key file controller name of a legacy (spark-alm-controller) controller. Its keys are covered by the legacy batch
+    // E2E tests, so they carry no labels.
+    string internal constant LEGACY_CONTROLLER = "ALM";
+
     string internal _pauPhase;
 
     /**********************************************************************************************/
@@ -230,6 +234,8 @@ abstract contract PAUE2EHelpers is SpellRunner {
             chainData[entries[i].chainId].domain.selectFork();
 
             for (uint256 j; j < entries[i].controllers.length; ++j) {
+                if (_eq(entries[i].controllerNames[j], LEGACY_CONTROLLER)) continue;  // Not a PAU: no integrations.
+
                 IController.Integration[] memory integrations = IController(entries[i].controllers[j]).integrations();
 
                 for (uint256 k; k < integrations.length; ++k) {
@@ -312,6 +318,16 @@ abstract contract PAUE2EHelpers is SpellRunner {
                 });
             }
         }
+    }
+
+    function _keyFileListsRateLimits(uint256 chainId, address rateLimits) internal view returns (bool) {
+        KeyFileRateLimits[] memory entries = _keyFileRateLimits();
+
+        for (uint256 i; i < entries.length; ++i) {
+            if (entries[i].chainId == chainId && entries[i].rateLimits == rateLimits) return true;
+        }
+
+        return false;
     }
 
     function _keyFileEntries(string memory phase) internal view returns (KeyFileEntry[] memory entries) {
