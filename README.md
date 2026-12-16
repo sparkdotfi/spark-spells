@@ -8,6 +8,14 @@ Spells are automatically casted on a shareable forked network on each PR.
 
 Do it manually by following [spell-caster readme](https://github.com/marsfoundation/spell-caster).
 
+## Chains
+
+`config/chains.json` lists every chain the tests fork, in order: its ChainIdUtils name, chain id, forge alias, RPC URL
+environment variable (with a public fallback where one serves archive state), test name prefix and address registry
+file. `SpellRunner` and `script/rate_limit_keys.py` both read it. A chain added there also needs its fork block in the
+checkpoint (`update`), its executor and bridges in `SpellRunner._setupDomains`, and its RPC secret in
+`.github/workflows/test.yml`.
+
 ## PAU integration tests and rate limit key coverage
 
 Every rate limit key that is live on a PAU's RateLimits contract must be exercised by an end-to-end test, before and

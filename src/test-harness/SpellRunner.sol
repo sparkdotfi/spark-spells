@@ -75,6 +75,9 @@ abstract contract SpellRunner is Test {
     // live at that block (see `script/rate_limit_keys.py` and `PAUE2EHelpers`).
     string internal constant CHECKPOINT_PATH = "checkpoints/rate-limit-keys.json";
 
+    // Every chain the tests fork, shared with script/rate_limit_keys.py.
+    string internal constant CHAINS_PATH = "config/chains.json";
+
     // Fork block per chain, from the checkpoint.
     mapping(uint256 chainId => uint256 blockNumber) internal _forkBlocks;
 
@@ -101,52 +104,39 @@ abstract contract SpellRunner is Test {
     /*** State-Modifying Functions                                                              ***/
     /**********************************************************************************************/
 
+    /// @dev Forks every chain in `CHAINS_PATH`, in its order, at its checkpointed block.
     function _setupForks() internal {
-        setChain("unichain", ChainData({
-            name    : "Unichain",
-            rpcUrl  : vm.envString("UNICHAIN_RPC_URL"),
-            chainId : 130
-        }));
-
-        setChain("robinhood_chain", ChainData({
-            name    : "Robinhood Chain",
-            rpcUrl  : vm.envString("RH_RPC_URL"),
-            chainId : 4663
-        }));
-
-        setChain("avalanche", ChainData({
-            name    : "Avalanche",
-            rpcUrl  : _rpcUrlOr("AVALANCHE_RPC_URL", "https://api.avax.network/ext/bc/C/rpc"),
-            chainId : 43114
-        }));
-
-        setChain("xlayer", ChainData({
-            name    : "XLayer",
-            rpcUrl  : _rpcUrlOr("XLAYER_RPC_URL", "https://rpc.xlayer.tech"),
-            chainId : 196
-        }));
-
+        string memory chains     = vm.readFile(string.concat(vm.projectRoot(), "/", CHAINS_PATH));
         string memory checkpoint = _checkpoint();
 
-        for (uint256 i = 0; i < allChains.length; ++i) {
-            string memory path = string.concat("$['", vm.toString(allChains[i]), "'].block");
+        uint256[] memory chainIds = abi.decode(vm.parseJson(chains, "$[*].chainId"), (uint256[]));
 
-            require(vm.keyExistsJson(checkpoint, path), string.concat("SpellRunner/no-fork-block: ", vm.toString(allChains[i])));
+        for (uint256 i = 0; i < chainIds.length; ++i) {
+            string memory chain   = string.concat("$[", vm.toString(i), "]");
+            string memory alias_  = vm.parseJsonString(chains, string.concat(chain, ".forgeAlias"));
+            string memory rpcEnv  = vm.parseJsonString(chains, string.concat(chain, ".rpcEnv"));
+            string memory rpcUrl  = _rpcUrlOr(rpcEnv, vm.parseJsonString(chains, string.concat(chain, ".publicRpc")));
 
-            _forkBlocks[allChains[i]] = vm.parseJsonUint(checkpoint, path);
+            require(bytes(rpcUrl).length != 0, string.concat("SpellRunner/no-rpc-url: set ", rpcEnv));
 
-            require(_forkBlocks[allChains[i]] != 0, string.concat("SpellRunner/zero-fork-block: ", vm.toString(allChains[i])));
+            setChain(alias_, ChainData({
+                name    : vm.parseJsonString(chains, string.concat(chain, ".name")),
+                rpcUrl  : rpcUrl,
+                chainId : chainIds[i]
+            }));
+
+            string memory blockPath = string.concat("$['", vm.toString(chainIds[i]), "'].block");
+
+            require(vm.keyExistsJson(checkpoint, blockPath), string.concat("SpellRunner/no-fork-block: ", vm.toString(chainIds[i])));
+
+            _forkBlocks[chainIds[i]] = vm.parseJsonUint(checkpoint, blockPath);
+
+            require(_forkBlocks[chainIds[i]] != 0, string.concat("SpellRunner/zero-fork-block: ", vm.toString(chainIds[i])));
+
+            allChains.push(chainIds[i]);
+
+            chainData[chainIds[i]].domain = getChain(alias_).createFork(_forkBlocks[chainIds[i]]);
         }
-
-        chainData[ChainIdUtils.Ethereum()].domain    = getChain("mainnet").createFork(_forkBlocks[ChainIdUtils.Ethereum()]);
-        chainData[ChainIdUtils.Base()].domain        = getChain("base").createFork(_forkBlocks[ChainIdUtils.Base()]);
-        chainData[ChainIdUtils.Gnosis()].domain      = getChain("gnosis_chain").createFork(_forkBlocks[ChainIdUtils.Gnosis()]);
-        chainData[ChainIdUtils.ArbitrumOne()].domain = getChain("arbitrum_one").createFork(_forkBlocks[ChainIdUtils.ArbitrumOne()]);
-        chainData[ChainIdUtils.Optimism()].domain    = getChain("optimism").createFork(_forkBlocks[ChainIdUtils.Optimism()]);
-        chainData[ChainIdUtils.Unichain()].domain    = getChain("unichain").createFork(_forkBlocks[ChainIdUtils.Unichain()]);
-        chainData[ChainIdUtils.Avalanche()].domain   = getChain("avalanche").createFork(_forkBlocks[ChainIdUtils.Avalanche()]);
-        chainData[ChainIdUtils.Robinhood()].domain   = getChain("robinhood_chain").createFork(_forkBlocks[ChainIdUtils.Robinhood()]);
-        chainData[ChainIdUtils.XLayer()].domain      = getChain("xlayer").createFork(_forkBlocks[ChainIdUtils.XLayer()]);
     }
 
     /// @dev The chain's only bridge of `bridgeType`, independent of the order `_setupDomains` adds bridges in.
@@ -181,16 +171,6 @@ abstract contract SpellRunner is Test {
 
     /// @dev to be called in setUp
     function _setupDomains() internal {
-        allChains.push(ChainIdUtils.Ethereum());
-        allChains.push(ChainIdUtils.Base());
-        allChains.push(ChainIdUtils.Gnosis());
-        allChains.push(ChainIdUtils.ArbitrumOne());
-        allChains.push(ChainIdUtils.Optimism());
-        allChains.push(ChainIdUtils.Unichain());
-        allChains.push(ChainIdUtils.Avalanche());
-        allChains.push(ChainIdUtils.Robinhood());
-        allChains.push(ChainIdUtils.XLayer());
-
         _setupForks();
 
         // We default to Ethereum domain

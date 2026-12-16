@@ -67,21 +67,14 @@ LEGACY_CONTROLLER = "ALM"
 CHECKPOINT = "checkpoints/rate-limit-keys.json"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# ChainIdUtils name -> (chain id, RPC URL environment variable, default RPC URL, test name prefix)
-CHAINS = {
-    "Ethereum":    (1,     "MAINNET_RPC_URL",       None,                     "ETHEREUM"),
-    "Base":        (8453,  "BASE_RPC_URL",          None,                     "BASE"),
-    "Gnosis":      (100,   "GNOSIS_CHAIN_RPC_URL",  None,                     "GNOSIS"),
-    "ArbitrumOne": (42161, "ARBITRUM_ONE_RPC_URL",  None,                     "ARBITRUM"),
-    "Optimism":    (10,    "OPTIMISM_RPC_URL",      None,                     "OPTIMISM"),
-    "Unichain":    (130,   "UNICHAIN_RPC_URL",      None,                     "UNICHAIN"),
-    "Avalanche":   (43114, "AVALANCHE_RPC_URL",     None,                     "AVALANCHE"),
-    "Robinhood":   (4663,  "RH_RPC_URL",            None,                     "ROBINHOOD"),
-    "XLayer":      (196,   "XLAYER_RPC_URL",        "https://rpc.xlayer.tech", "XLAYER"),
-}
+# Every chain the tests fork, shared with SpellRunner.sol.
+CHAINS_PATH = "config/chains.json"
+with open(os.path.join(ROOT, CHAINS_PATH)) as _f:
+    _CHAIN_TABLE = json.load(_f)
+# ChainIdUtils name -> (chain id, RPC URL environment variable, public RPC URL, test name prefix)
+CHAINS = {c["name"]: (c["chainId"], c["rpcEnv"], c["publicRpc"] or None, c["testPrefix"]) for c in _CHAIN_TABLE}
 # ChainIdUtils name -> file in lib/spark-address-registry/src
-REGISTRY_FILES = {name: f"{name}.sol" for name in CHAINS}
-REGISTRY_FILES["ArbitrumOne"] = "Arbitrum.sol"
+REGISTRY_FILES = {c["name"]: c["registry"] for c in _CHAIN_TABLE}
 REGISTRY_DIR = "lib/spark-address-registry/src"
 REGISTRY_PAU_CONTROLLER = re.compile(r"\b(\w*PAU_CONTROLLER)\s*=\s*(0x[0-9a-fA-F]{40})")
 RATE_LIMITS_SELECTOR = "0xf0921594"  # rateLimits()

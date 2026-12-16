@@ -1,0 +1,11 @@
+[
+    { "name": "Ethereum",    "chainId": 1,     "forgeAlias": "mainnet",         "rpcEnv": "MAINNET_RPC_URL",      "publicRpc": "",                                      "testPrefix": "ETHEREUM",  "registry": "Ethereum.sol"  },
+    { "name": "Base",        "chainId": 8453,  "forgeAlias": "base",            "rpcEnv": "BASE_RPC_URL",         "publicRpc": "",                                      "testPrefix": "BASE",      "registry": "Base.sol"      },
+    { "name": "Gnosis",      "chainId": 100,   "forgeAlias": "gnosis_chain",    "rpcEnv": "GNOSIS_CHAIN_RPC_URL", "publicRpc": "",                                      "testPrefix": "GNOSIS",    "registry": "Gnosis.sol"    },
+    { "name": "ArbitrumOne", "chainId": 42161, "forgeAlias": "arbitrum_one",    "rpcEnv": "ARBITRUM_ONE_RPC_URL", "publicRpc": "",                                      "testPrefix": "ARBITRUM",  "registry": "Arbitrum.sol"  },
+    { "name": "Optimism",    "chainId": 10,    "forgeAlias": "optimism",        "rpcEnv": "OPTIMISM_RPC_URL",     "publicRpc": "",                                      "testPrefix": "OPTIMISM",  "registry": "Optimism.sol"  },
+    { "name": "Unichain",    "chainId": 130,   "forgeAlias": "unichain",        "rpcEnv": "UNICHAIN_RPC_URL",     "publicRpc": "",                                      "testPrefix": "UNICHAIN",  "registry": "Unichain.sol"  },
+    { "name": "Avalanche",   "chainId": 43114, "forgeAlias": "avalanche",       "rpcEnv": "AVALANCHE_RPC_URL",    "publicRpc": "https://api.avax.network/ext/bc/C/rpc", "testPrefix": "AVALANCHE", "registry": "Avalanche.sol" },
+    { "name": "Robinhood",   "chainId": 4663,  "forgeAlias": "robinhood_chain", "rpcEnv": "RH_RPC_URL",           "publicRpc": "",                                      "testPrefix": "ROBINHOOD", "registry": "Robinhood.sol" },
+    { "name": "XLayer",      "chainId": 196,   "forgeAlias": "xlayer",          "rpcEnv": "XLAYER_RPC_URL",       "publicRpc": "https://rpc.xlayer.tech",               "testPrefix": "XLAYER",    "registry": "XLayer.sol"    }
+]
