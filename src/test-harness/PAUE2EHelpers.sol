@@ -977,6 +977,13 @@ abstract contract PAUE2EHelpers is SpellRunner {
 
     /// @dev An administered agent answers `actorCount()` and, if it has actors, `getIsActor(getActor(0)) == true`. Multisigs
     ///      and other contracts revert on these (a Safe reverts on all three), or do not return a word for them.
+    /// @dev A diamond-pau controller has access controls; a legacy ALM controller does not.
+    function _isPAUController(address controller) internal view returns (bool) {
+        ( bool success, bytes memory result ) = controller.staticcall(abi.encodeCall(IController.accessControls, ()));
+
+        return success && result.length == 32;
+    }
+
     function _isAgent(address account) internal view returns (bool) {
         if (account.code.length == 0) return false;
 

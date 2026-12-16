@@ -13,6 +13,8 @@ import { ISparkVaultController }    from "diamond-pau/src/facets/spark-vault/ISp
 import { ISwapAssetController }     from "diamond-pau/src/facets/swap-asset/ISwapAssetController.sol";
 import { ITransferAssetController } from "diamond-pau/src/facets/transfer-asset/ITransferAssetController.sol";
 
+import { IController } from "diamond-pau/src/interfaces/IController.sol";
+
 import { IMetaMorpho, MarketParams, Id } from "metamorpho/interfaces/IMetaMorpho.sol";
 
 import { MarketParamsLib } from "morpho-blue/src/libraries/MarketParamsLib.sol";
@@ -4455,46 +4457,31 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         return _getSparkLiquidityLayerContext(_getALMController(block.chainid));
     }
 
-    function _getSpUsdtContext(uint256 chainId) internal pure returns (SpUsdtContext memory ctx) {
+    /// @dev The registry names each chain's spUSDT controller; whether it is a PAU or a legacy ALM controller, and its
+    ///      proxy, RateLimits and relayer, are read from the controller on that chain's fork.
+    function _getSpUsdtContext(uint256 chainId) internal onChain(chainId) returns (SpUsdtContext memory ctx) {
         if (chainId == ChainIdUtils.Ethereum()) {
-            return SpUsdtContext({
-                legacy       : false,
-                controller   : Ethereum.SPUSDT_PAU_CONTROLLER,
-                proxy        : Ethereum.SPUSDT_PAU_ALM_PROXY,
-                rateLimits   : IRateLimits(Ethereum.SPUSDT_PAU_RATE_LIMITS),
-                relayer      : address(0),
-                vault        : Ethereum.SPARK_VAULT_V2_SPUSDT,
-                asset        : Ethereum.USDT,
-                oft          : Ethereum.USDT_OFT,
-                endpointId   : LZ_EID_ETHEREUM
-            });
+            (ctx.controller, ctx.vault, ctx.asset, ctx.oft, ctx.endpointId) =
+                (Ethereum.SPUSDT_PAU_CONTROLLER, Ethereum.SPARK_VAULT_V2_SPUSDT, Ethereum.USDT, Ethereum.USDT_OFT, LZ_EID_ETHEREUM);
         } else if (chainId == ChainIdUtils.ArbitrumOne()) {
-            return SpUsdtContext({
-                legacy       : false,
-                controller   : Arbitrum.SPUSDT_PAU_CONTROLLER,
-                proxy        : Arbitrum.SPUSDT_PAU_ALM_PROXY,
-                rateLimits   : IRateLimits(Arbitrum.SPUSDT_PAU_RATE_LIMITS),
-                relayer      : address(0),
-                vault        : Arbitrum.SPARK_VAULT_V2_SPUSDT,
-                asset        : Arbitrum.USDT0,
-                oft          : Arbitrum.USDT_OFT,
-                endpointId   : LZ_EID_ARBITRUM
-            });
+            (ctx.controller, ctx.vault, ctx.asset, ctx.oft, ctx.endpointId) =
+                (Arbitrum.SPUSDT_PAU_CONTROLLER, Arbitrum.SPARK_VAULT_V2_SPUSDT, Arbitrum.USDT0, Arbitrum.USDT_OFT, LZ_EID_ARBITRUM);
         } else if (chainId == ChainIdUtils.XLayer()) {
-            return SpUsdtContext({
-                legacy       : true,
-                controller   : XLayer.ALM_CONTROLLER,
-                proxy        : XLayer.ALM_PROXY,
-                rateLimits   : IRateLimits(XLayer.ALM_RATE_LIMITS),
-                relayer      : XLayer.ALM_RELAYER_MULTISIG,
-                vault        : XLayer.SPARK_VAULT_V2_SPUSDT,
-                asset        : XLayer.USDT0,
-                oft          : XLayer.USDT0_OFT,
-                endpointId   : LZ_EID_XLAYER
-            });
+            (ctx.controller, ctx.vault, ctx.asset, ctx.oft, ctx.endpointId) =
+                (XLayer.ALM_CONTROLLER, XLayer.SPARK_VAULT_V2_SPUSDT, XLayer.USDT0, XLayer.USDT0_OFT, LZ_EID_XLAYER);
+        } else {
+            revert("SLL/unknown spUSDT chain");
         }
 
-        revert("SLL/unknown spUSDT chain");
+        ctx.legacy = !_isPAUController(ctx.controller);
+
+        if (ctx.legacy) {
+            SparkLiquidityLayerContext memory alm = _getSparkLiquidityLayerContext(ctx.controller);
+
+            (ctx.proxy, ctx.rateLimits, ctx.relayer) = (address(alm.proxy), alm.rateLimits, alm.relayer);
+        } else {
+            (ctx.proxy, ctx.rateLimits) = (IController(ctx.controller).proxy(), IRateLimits(IController(ctx.controller).rateLimits()));
+        }
     }
 
     function _getSpUsdtTakeRateLimitKey(SpUsdtContext memory ctx) internal view returns (bytes32) {
