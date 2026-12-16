@@ -447,7 +447,26 @@ def cmd_update(args):
         post    = {key: labels for key, labels in {**pre, **added}.items() if key not in removed}
         entry["pre"]  = pre
         entry["post"] = {key: post[key] for key in sorted(post)}
+        warn_unexecuted_base_spell(chain_id, rate_limits, data[chain_id]["block"], keys, base)
     write_checkpoint(data)
+
+
+def warn_unexecuted_base_spell(chain_id, rate_limits, block, keys, base):
+    """`post` on the base ref is the merged spell's effect. Moving past the base block normally means that spell has
+    executed, so its changes are already in `pre`; if they are not, it has not executed yet and they are still carried
+    in `post`, which is right only if this spell's tests execute it too."""
+    base_chain = base.get(chain_id, {})
+    entry      = {k.lower(): v for k, v in base_chain.get("rateLimits", {}).items()}.get(rate_limits.lower())
+    if entry is None or block <= base_chain["block"]:
+        return
+    base_pre, base_post = set(lowered(entry.get("pre", {}))), set(lowered(entry.get("post", {})))
+    pending = sorted((base_post - base_pre) - keys) + sorted((base_pre - base_post) & keys)
+    if pending:
+        print(
+            f"warning: {chain_id} {rate_limits}: the spell merged on the base ref has not executed by block {block}; "
+            f"its changes to {len(pending)} key(s) stay in post: {', '.join(pending)}",
+            file=sys.stderr,
+        )
 
 
 def cmd_add(args):
