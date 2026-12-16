@@ -199,6 +199,20 @@ interface IEthSpUsdtPauControllerLike is
 
 interface ISllPauControllerLike is IController, ISwapAssetController {}
 
+// Fork blocks for `_blockDate`, as resolved by `SpellRunner._getBlocksFromDate` (Etherscan `closest=after`, and a
+// closest-timestamp binary search for Robinhood and XLayer). Pinning them keeps `setUp` free of Etherscan calls.
+function _pinForkBlocks(mapping(uint256 chainId => uint256 blockNumber) storage forkBlocks) {
+    forkBlocks[ChainIdUtils.Ethereum()]    = 26529973;
+    forkBlocks[ChainIdUtils.Base()]        = 64369657;
+    forkBlocks[ChainIdUtils.Gnosis()]      = 49551248;
+    forkBlocks[ChainIdUtils.ArbitrumOne()] = 528925156;
+    forkBlocks[ChainIdUtils.Optimism()]    = 160232765;
+    forkBlocks[ChainIdUtils.Unichain()]    = 65315948;
+    forkBlocks[ChainIdUtils.Avalanche()]   = 101830059;
+    forkBlocks[ChainIdUtils.Robinhood()]   = 126738967;
+    forkBlocks[ChainIdUtils.XLayer()]      = 77295271;
+}
+
 contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
 
     using DomainHelpers  for Domain;
@@ -275,6 +289,8 @@ contract SparkEthereum_20261203_SLLTests is SparkLiquidityLayerTests {
     constructor() {
         _spellId   = 20261203;
         _blockDate = 1796064307;  //Nov-30-2026 06:45:07 PM +UTC
+
+        _pinForkBlocks(_forkBlocks);
     }
 
     function setUp() public override {
@@ -2573,6 +2589,8 @@ contract SparkEthereum_20261203_SparklendTests is SparklendTests {
     constructor() {
         _spellId   = 20261203;
         _blockDate = 1796064307;  //Nov-30-2026 06:45:07 PM +UTC
+
+        _pinForkBlocks(_forkBlocks);
     }
 
 }
@@ -2606,6 +2624,8 @@ contract SparkEthereum_20261203_SpellTests is SpellTests {
     constructor() {
         _spellId   = 20261203;
         _blockDate = 1796064307;  //Nov-30-2026 06:45:07 PM +UTC
+
+        _pinForkBlocks(_forkBlocks);
     }
 
     function test_ETHEREUM_sparkTreasury_buyback() external onChain(ChainIdUtils.Ethereum()) {

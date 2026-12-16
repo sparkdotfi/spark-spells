@@ -76,6 +76,10 @@ abstract contract SpellRunner is Test {
 
     uint256 internal _blockDate;
 
+    // Fork block per chain. When set for a chain, it is used instead of resolving `_blockDate` through
+    // Etherscan, so `setUp` (which runs once per test function) makes no Etherscan calls for that chain.
+    mapping(uint256 chainId => uint256 blockNumber) internal _forkBlocks;
+
     mapping(uint256 chainId => DomainData data) internal chainData;
 
     uint256[] internal allChains;
@@ -511,6 +515,11 @@ abstract contract SpellRunner is Test {
         blocks = new uint256[](allChains.length);
 
         for (uint256 i; i < allChains.length; ++i) {
+            if (_forkBlocks[allChains[i]] != 0) {
+                blocks[i] = _forkBlocks[allChains[i]];
+                continue;
+            }
+
             // TODO: Remove this once Robinhood and XLayer are added https://api.etherscan.io/v2/chainlist
             if (allChains[i] == ChainIdUtils.Robinhood() || allChains[i] == ChainIdUtils.XLayer()) {
                 blocks[i] = _getBlockFromTimestampBinarySearch(allChains[i], date, 10_000_000);
