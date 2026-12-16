@@ -67,17 +67,15 @@ abstract contract SpellRunner is Test {
         /// bridges for a given chain, such as canonical OP bridge and CCTP
         /// USDC-specific bridge
         Bridge[]                       bridges;
-        // These are set only if there is a controller upgrade on this chain in this spell
-        address                        prevController;
-        address                        newController;
     }
 
     uint256 internal immutable _spellId;
 
     uint256 internal _blockDate;
 
-    // Fork block per chain. When set for a chain, it is used instead of resolving `_blockDate` through
-    // Etherscan, so `setUp` (which runs once per test function) makes no Etherscan calls for that chain.
+    // Fork block per chain. When pinned by a spell's test for a chain, it is used instead of resolving `_blockDate`
+    // through Etherscan, so `setUp` (which runs once per test function) makes no Etherscan calls for that chain.
+    // Once the forks are created it holds the fork block of every chain.
     mapping(uint256 chainId => uint256 blockNumber) internal _forkBlocks;
 
     mapping(uint256 chainId => DomainData data) internal chainData;
@@ -118,7 +116,7 @@ abstract contract SpellRunner is Test {
 
         setChain("xlayer", ChainData({
             name    : "XLayer",
-            rpcUrl  : "https://rpc.xlayer.tech",
+            rpcUrl  : _xlayerRpcUrl(),
             chainId : 196
         }));
 
@@ -143,6 +141,17 @@ abstract contract SpellRunner is Test {
         chainData[ChainIdUtils.Avalanche()].domain   = getChain("avalanche").createFork(blocks[6]);
         chainData[ChainIdUtils.Robinhood()].domain   = getChain("robinhood_chain").createFork(blocks[7]);
         chainData[ChainIdUtils.XLayer()].domain      = getChain("xlayer").createFork(blocks[8]);
+
+        for (uint256 i = 0; i < allChains.length; ++i) {
+            _forkBlocks[allChains[i]] = blocks[i];
+        }
+    }
+
+    // `XLAYER_RPC_URL` if set and non-empty (CI exports unset secrets as empty strings), else the public endpoint.
+    function _xlayerRpcUrl() internal view returns (string memory rpcUrl) {
+        rpcUrl = vm.envOr("XLAYER_RPC_URL", string(""));
+
+        if (bytes(rpcUrl).length == 0) rpcUrl = "https://rpc.xlayer.tech";
     }
 
     /// @dev to be called in setUp

@@ -17,6 +17,8 @@ import { IMetaMorpho, MarketParams, Id } from "metamorpho/interfaces/IMetaMorpho
 
 import { MarketParamsLib } from "morpho-blue/src/libraries/MarketParamsLib.sol";
 
+import { IAccessControlEnumerable } from "openzeppelin-contracts/contracts/access/extensions/IAccessControlEnumerable.sol";
+
 import { IERC20Metadata }    from "openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import { IERC20, SafeERC20 } from "openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol";
 
@@ -285,13 +287,13 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         address plannerAgent;
     }
 
+    // Everything but `controller` is read from the controller itself (see `_getSparkLiquidityLayerContext(address)`).
+    // It is resolved once into memory so that a `vm.prank` is never consumed by a getter call.
     struct SparkLiquidityLayerContext {
         address     controller;
-        address     prevController;  // Only if upgrading
         IALMProxy   proxy;
         IRateLimits rateLimits;
         address     relayer;
-        address     freezer;
     }
 
     struct SparkVaultV2E2ETestParams {
@@ -480,7 +482,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
     }
 
     function test_ETHEREUM_E2E_sparkLiquidityLayer() external onChain(ChainIdUtils.Ethereum()) {
-        SparkLiquidityLayerContext memory ctx = _getSparkLiquidityLayerContext({ isPostExecution: false });
+        SparkLiquidityLayerContext memory ctx = _getSparkLiquidityLayerContext();
 
         bytes32[]        memory rateLimitKeys = _getRateLimitKeys({ isPostExecution: false });
         SLLIntegration[] memory integrations  = _getPreExecutionIntegrations();
@@ -499,8 +501,6 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
         rateLimitKeys = _getRateLimitKeys({ isPostExecution: true });
         integrations  = _getPostExecutionIntegrations(integrations);
-
-        ctx = _getSparkLiquidityLayerContext({ isPostExecution: true });
 
         for (uint256 i = 0; i < integrations.length; ++i) {
             bytes32[] memory usedRateLimitKeys = _runSLLE2ETests(ctx, integrations[i]);
@@ -571,7 +571,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
             vm.prank(ctx.relayer);
             vm.expectRevert("RateLimits/zero-maxAmount");
-            _depositERC4626(ctx.prevController, vault, expectedDepositAmount);
+            _depositERC4626(ctx.controller, vault, expectedDepositAmount);
 
             _executeAllPayloadsAndBridges();
         }
@@ -753,7 +753,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
         vm.prank(ctx.relayer);
         vm.expectRevert("RateLimits/zero-maxAmount");
-        MainnetController(ctx.prevController).depositAave(aToken, expectedDepositAmount);
+        MainnetController(ctx.controller).depositAave(aToken, expectedDepositAmount);
 
         _executeAllPayloadsAndBridges();
 
@@ -1788,8 +1788,6 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
     function _runLayerZeroTransferE2E(LayerZeroTransferE2ETestParams memory p) internal {
         chainData[p.sourceChainId].domain.selectFork();
 
-        // `p.ctx` is the caller's context for the source chain: after a controller upgrade it holds the new
-        // controller, which `_getSparkLiquidityLayerContext(p.sourceChainId)` (pre-execution) would not.
         MainnetController controller = MainnetController(p.ctx.controller);
 
         skip(10 days);  // Recharge rate limits
@@ -2387,14 +2385,18 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         assertEq(claimed18_,     claimed18);
     }
 
-    function _getEvents(uint256 chainId, address target, bytes32 topic0) internal returns (VmSafe.EthGetLogs[] memory logs) {
-        return _getEvents(chainId, target, topic0, 0);
-    }
-
-    function _getEvents(uint256 chainId, address target, bytes32 topic0, uint256 retryCount) internal returns (VmSafe.EthGetLogs[] memory logs) {
+    /// @dev Logs up to and including `toBlock`, so the result reflects the forked state rather than the chain's head.
+    function _getEvents(
+        uint256 chainId,
+        address target,
+        bytes32 topic0,
+        uint256 toBlock
+    )
+        internal returns (VmSafe.EthGetLogs[] memory logs)
+    {
         string memory apiKey = vm.envString("ETHERSCAN_API_KEY");
 
-        require(retryCount < 4, "Etherscan API returned non-success status");
+        require(toBlock != 0, "SLL/no-toBlock");
 
         string memory url = string(
             abi.encodePacked(
@@ -2403,7 +2405,8 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
                 vm.toString(chainId),
                 "&module=logs&action=getLogs",
                 "&fromBlock=0",
-                "&toBlock=latest",
+                "&toBlock=",
+                vm.toString(toBlock),
                 "&address=",
                 vm.toString(target),
                 "&page=1",
@@ -3596,7 +3599,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
     /**********************************************************************************************/
 
     function _runE2ESLLCrossChainTestForAllDomains(bool isPostExecution) internal {
-        address legacyMainnetController = _getSparkLiquidityLayerContext(ChainIdUtils.Ethereum()).controller;
+        address legacyMainnetController = _getALMController(ChainIdUtils.Ethereum());
 
         string memory prefix = isPostExecution ? "POST EXECUTION" : "PRE EXECUTION";
 
@@ -3615,7 +3618,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
             uint256 domainChainId = chainData[allChains[i]].domain.chain.chainId;
 
-            address legacyDomainController = _getSparkLiquidityLayerContext(domainChainId, isPostExecution).controller;
+            address legacyDomainController = _getALMController(domainChainId);
 
             _mintUSDSAndSwapToUSDC(1_000_000e6, legacyMainnetController);
 
@@ -3918,7 +3921,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
     // TODO: Rename to _runSLLE2ETestsFor and take log init and execution function calls as parameters, execute mainnet as well
     function _runSLLE2ETestsForDomain(uint256 chainId) internal onChain(chainId) {
-        SparkLiquidityLayerContext memory ctx = _getSparkLiquidityLayerContext({ isPostExecution: false });
+        SparkLiquidityLayerContext memory ctx = _getSparkLiquidityLayerContext();
 
         bytes32[]        memory rateLimitKeys = _getRateLimitKeys({ isPostExecution: false });
         SLLIntegration[] memory integrations  = _getPreExecutionIntegrations();
@@ -3940,8 +3943,6 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         rateLimitKeys = _getRateLimitKeys({ isPostExecution: true });
         integrations  = _getPostExecutionIntegrations(integrations);
 
-        ctx = _getSparkLiquidityLayerContext({ isPostExecution: true });
-
         for (uint256 i = 0; i < integrations.length; ++i) {
             bytes32[] memory usedRateLimitKeys = _runSLLE2ETests(ctx, integrations[i]);
 
@@ -3961,7 +3962,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
         address rateLimits = address(_getSparkLiquidityLayerContext().rateLimits);
 
-        VmSafe.EthGetLogs[] memory allLogs = _getEvents(block.chainid, rateLimits, topics[0]);
+        VmSafe.EthGetLogs[] memory allLogs = _getEvents(block.chainid, rateLimits, topics[0], _forkBlocks[block.chainid]);
 
         rateLimitKeys = new bytes32[](0);
 
@@ -4305,7 +4306,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         string  memory label,
         address        integration
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4323,7 +4324,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         string  memory label,
         uint32         cctpId
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4338,7 +4339,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
     }
 
     function _createCctpGeneralIntegration(string  memory label) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4356,7 +4357,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         string  memory label,
         address        integration
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4374,7 +4375,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         string  memory label,
         address        integration
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4392,7 +4393,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         string  memory label,
         address        integration
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4410,7 +4411,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         string  memory label,
         address        integration
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4430,7 +4431,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         address        asset0,
         address        asset1
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4448,7 +4449,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         string  memory label,
         address        integration
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4467,7 +4468,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         address        integration,
         address        asset
     ) internal view returns (SLLIntegration memory) {
-        ForeignController foreignController = ForeignController(_getSparkLiquidityLayerContext().controller);
+        ForeignController foreignController = ForeignController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4492,7 +4493,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         uint256        sourceChainId,
         uint32         sourceEndpointId
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4511,7 +4512,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         address        asset,
         address        depositDestination
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4529,7 +4530,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         string  memory label,
         address        integration
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4547,7 +4548,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         string  memory label,
         bytes32        poolId
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4566,7 +4567,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         bytes32        poolId,
         uint128        seedLiquidity
     ) internal view returns (SLLIntegration memory) {
-        MainnetController mainnetController = MainnetController(_getSparkLiquidityLayerContext().controller);
+        MainnetController mainnetController = MainnetController(_getALMController(block.chainid));
 
         return SLLIntegration({
             label:       label,
@@ -4584,98 +4585,36 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
     /*** View/Pure Functions                                                                     **/
     /**********************************************************************************************/
 
-    function _getSparkLiquidityLayerContext(uint256 chainId, bool isPostExecution) internal view returns (SparkLiquidityLayerContext memory ctx) {
+    function _getALMController(uint256 chainId) internal pure returns (address) {
         if (chainId == ChainIdUtils.Ethereum()) {
-            ctx = SparkLiquidityLayerContext(
-                Ethereum.ALM_CONTROLLER,
-                address(0),
-                IALMProxy(Ethereum.ALM_PROXY),
-                IRateLimits(Ethereum.ALM_RATE_LIMITS),
-                Ethereum.ALM_RELAYER_MULTISIG,
-                Ethereum.ALM_FREEZER_MULTISIG
-            );
+            return Ethereum.ALM_CONTROLLER;
         } else if (chainId == ChainIdUtils.Base()) {
-            ctx = SparkLiquidityLayerContext(
-                Base.ALM_CONTROLLER,
-                address(0),
-                IALMProxy(Base.ALM_PROXY),
-                IRateLimits(Base.ALM_RATE_LIMITS),
-                Base.ALM_RELAYER_MULTISIG,
-                Base.ALM_FREEZER_MULTISIG
-            );
+            return Base.ALM_CONTROLLER;
         } else if (chainId == ChainIdUtils.ArbitrumOne()) {
-            ctx = SparkLiquidityLayerContext(
-                Arbitrum.ALM_CONTROLLER,
-                address(0),
-                IALMProxy(Arbitrum.ALM_PROXY),
-                IRateLimits(Arbitrum.ALM_RATE_LIMITS),
-                Arbitrum.ALM_RELAYER_MULTISIG,
-                Arbitrum.ALM_FREEZER_MULTISIG
-            );
+            return Arbitrum.ALM_CONTROLLER;
         } else if (chainId == ChainIdUtils.Optimism()) {
-            ctx = SparkLiquidityLayerContext(
-                Optimism.ALM_CONTROLLER,
-                address(0),
-                IALMProxy(Optimism.ALM_PROXY),
-                IRateLimits(Optimism.ALM_RATE_LIMITS),
-                Optimism.ALM_RELAYER_MULTISIG,
-                Optimism.ALM_FREEZER_MULTISIG
-            );
+            return Optimism.ALM_CONTROLLER;
         } else if (chainId == ChainIdUtils.Unichain()) {
-            ctx = SparkLiquidityLayerContext(
-                Unichain.ALM_CONTROLLER,
-                address(0),
-                IALMProxy(Unichain.ALM_PROXY),
-                IRateLimits(Unichain.ALM_RATE_LIMITS),
-                Unichain.ALM_RELAYER_MULTISIG,
-                Unichain.ALM_FREEZER_MULTISIG
-            );
+            return Unichain.ALM_CONTROLLER;
         } else if (chainId == ChainIdUtils.Avalanche()) {
-            ctx = SparkLiquidityLayerContext(
-                Avalanche.ALM_CONTROLLER,
-                address(0),
-                IALMProxy(Avalanche.ALM_PROXY),
-                IRateLimits(Avalanche.ALM_RATE_LIMITS),
-                Avalanche.ALM_RELAYER_MULTISIG,
-                Avalanche.ALM_FREEZER_MULTISIG
-            );
+            return Avalanche.ALM_CONTROLLER;
         } else if (chainId == ChainIdUtils.Robinhood()) {
-            ctx = SparkLiquidityLayerContext(
-                Robinhood.ALM_CONTROLLER,
-                address(0),
-                IALMProxy(Robinhood.ALM_PROXY),
-                IRateLimits(Robinhood.ALM_RATE_LIMITS),
-                Robinhood.ALM_RELAYER_MULTISIG,
-                Robinhood.ALM_FREEZER_MULTISIG
-            );
-        } else {
-            revert("SLL/executing on unknown chain");
+            return Robinhood.ALM_CONTROLLER;
         }
 
-        // Override if there is controller upgrades
-        if (chainData[chainId].prevController != address(0)) {
-            ctx.prevController = chainData[chainId].prevController;
-            ctx.controller     = chainData[chainId].newController;
-        } else {
-            ctx.prevController = ctx.controller;
-        }
+        revert("SLL/executing on unknown chain");
+    }
 
-        // Use the existing controller for all tests if spell hasn't executed yet
-        if (isPostExecution) return ctx;
-
-        ctx.controller = ctx.prevController;
+    /// @dev Must be called while the controller's chain is the active fork.
+    function _getSparkLiquidityLayerContext(address controller) internal view returns (SparkLiquidityLayerContext memory ctx) {
+        ctx.controller = controller;
+        ctx.proxy      = IALMProxy(address(MainnetController(controller).proxy()));
+        ctx.rateLimits = IRateLimits(address(MainnetController(controller).rateLimits()));
+        ctx.relayer    = IAccessControlEnumerable(controller).getRoleMember(MainnetController(controller).RELAYER(), 0);
     }
 
     function _getSparkLiquidityLayerContext() internal view returns (SparkLiquidityLayerContext memory) {
-        return _getSparkLiquidityLayerContext(block.chainid, false);
-    }
-
-    function _getSparkLiquidityLayerContext(uint256 chainId) internal view returns (SparkLiquidityLayerContext memory ctx) {
-        return _getSparkLiquidityLayerContext(chainId, false);
-    }
-
-    function _getSparkLiquidityLayerContext(bool isPostExecution) internal view returns (SparkLiquidityLayerContext memory ctx) {
-        return _getSparkLiquidityLayerContext(block.chainid, isPostExecution);
+        return _getSparkLiquidityLayerContext(_getALMController(block.chainid));
     }
 
     function _getSLLPAUContext(uint256 chainId) internal view returns (SLLPAUContext memory ctx) {
