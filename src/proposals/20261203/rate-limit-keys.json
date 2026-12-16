@@ -1,0 +1,235 @@
+{
+  "1": {
+    "0x03ab480f320fdb14a2e17eD7aaE230acf7bA7661": {
+      "controllers": {
+        "SLL_PAU": "0x27d6e586b81ec506B620D80Dfd59eB810dC1e988"
+      },
+      "pre": {
+        "0x5f00748b7c4ab712176d8c8fd5aa13827a010c43b3c624cfa4caf56fc588b39e": [
+          "SLL_PAU/SWAP_ASSET/USDS_USDT_SPUSDT_PAU"
+        ],
+        "0xc2c667eed28a94ce69475599aa8145917a447a9c6259b084a78e763dc090c294": [
+          "SLL_PAU/SWAP_ASSET/USDS_USDT_SPUSDT_PAU"
+        ]
+      },
+      "post": {
+        "0x5f00748b7c4ab712176d8c8fd5aa13827a010c43b3c624cfa4caf56fc588b39e": [
+          "SLL_PAU/SWAP_ASSET/USDS_USDT_SPUSDT_PAU"
+        ],
+        "0xc2c667eed28a94ce69475599aa8145917a447a9c6259b084a78e763dc090c294": [
+          "SLL_PAU/SWAP_ASSET/USDS_USDT_SPUSDT_PAU"
+        ]
+      }
+    },
+    "0x222712581c3631DDF938f98Dab29a6D098ec6829": {
+      "controllers": {
+        "SPUSDC_PAU": "0x4623cdEf0FB92499fd20f710318Cf17B8a7EB6bC"
+      },
+      "pre": {
+        "0x0476a9fd902eafdb5bcdabd9f0523dd7aacf7aa0c38c0e6ab912f5fed00f8e11": [
+          "SPUSDC_PAU/CCTP/XLAYER"
+        ],
+        "0x872f06ba3937e7202a882fa753446391990b0e740af368e0800e999be4771599": [
+          "SPUSDC_PAU/ERC4626/SUSDC"
+        ],
+        "0xa5318dc773d015a5a65e4f9bf13dd88f891d23b518a25e89dc338d35d68f1557": [
+          "SPUSDC_PAU/ERC4626/SUSDC"
+        ],
+        "0xc1aa7439efd4b479c0845ec30146acf8282c97f6d88575fc8f7b72edfecfb0b4": [
+          "SPUSDC_PAU/CCTP/XLAYER"
+        ]
+      },
+      "post": {
+        "0x0476a9fd902eafdb5bcdabd9f0523dd7aacf7aa0c38c0e6ab912f5fed00f8e11": [
+          "SPUSDC_PAU/CCTP/XLAYER"
+        ],
+        "0x872f06ba3937e7202a882fa753446391990b0e740af368e0800e999be4771599": [
+          "SPUSDC_PAU/ERC4626/SUSDC"
+        ],
+        "0xa5318dc773d015a5a65e4f9bf13dd88f891d23b518a25e89dc338d35d68f1557": [
+          "SPUSDC_PAU/ERC4626/SUSDC"
+        ],
+        "0xc1aa7439efd4b479c0845ec30146acf8282c97f6d88575fc8f7b72edfecfb0b4": [
+          "SPUSDC_PAU/CCTP/XLAYER"
+        ]
+      }
+    },
+    "0xf5D3Fa896A15e824cab4CdB1bCA5fc4C35F6fe53": {
+      "controllers": {
+        "SPUSDT_PAU": "0x7AF1b9f9c505AA96a80455C79b90076cD6fC6b1B"
+      },
+      "pre": {
+        "0x0335f36b87501deed8fd62dd9d0a4b0c149568bf2a7e3dc2ffb0920a60d5ba46": [
+          "SPUSDT_PAU/SPARK_VAULT/SPUSDT"
+        ],
+        "0x3588d8d5b032013d7ec8b1270acc68c8ec5736cd4319fb235cb206abd62c7dcf": [
+          "SPUSDT_PAU/LAYER_ZERO/USDT0_XLAYER"
+        ],
+        "0x3f3fdc4f78de1d3a90711c409338f933f91d9cdb80af815f97d6c1997defbdd7": [
+          "SLL_PAU/SWAP_ASSET/USDS_USDT_SPUSDT_PAU"
+        ],
+        "0x545658e11eef7c07257b7c8c8143f20f61b952c9e6371f8c64378e27b61fbad6": [
+          "SPUSDT_PAU/ERC4626/SUSDS"
+        ],
+        "0x8c46110fd7b308879cef76601c9133bec9da229836d2e1cac78981210dc52979": [
+          "SLL_PAU/SWAP_ASSET/USDS_USDT_SPUSDT_PAU"
+        ],
+        "0xe3efee79202351ad64bb73712079e37726f09bcdd2010725adb10a4b569deb93": [
+          "SPUSDT_PAU/TRANSFER_ASSET/USDT_SPUSDT"
+        ],
+        "0xf8bd106f07ccc5db04c54a164e868c809cc624d434815c0e5ac6e77656d6b9f9": [
+          "SPUSDT_PAU/LAYER_ZERO/USDT0_ARBITRUM"
+        ],
+        "0xfbbbd09071ebea2547c782b262294ad415fc461fb9749d35fa4569ec1f43c644": [
+          "SPUSDT_PAU/ERC4626/SUSDS"
+        ]
+      },
+      "post": {
+        "0x0335f36b87501deed8fd62dd9d0a4b0c149568bf2a7e3dc2ffb0920a60d5ba46": [
+          "SPUSDT_PAU/SPARK_VAULT/SPUSDT"
+        ],
+        "0x3588d8d5b032013d7ec8b1270acc68c8ec5736cd4319fb235cb206abd62c7dcf": [
+          "SPUSDT_PAU/LAYER_ZERO/USDT0_XLAYER"
+        ],
+        "0x3f3fdc4f78de1d3a90711c409338f933f91d9cdb80af815f97d6c1997defbdd7": [
+          "SLL_PAU/SWAP_ASSET/USDS_USDT_SPUSDT_PAU"
+        ],
+        "0x545658e11eef7c07257b7c8c8143f20f61b952c9e6371f8c64378e27b61fbad6": [
+          "SPUSDT_PAU/ERC4626/SUSDS"
+        ],
+        "0x8c46110fd7b308879cef76601c9133bec9da229836d2e1cac78981210dc52979": [
+          "SLL_PAU/SWAP_ASSET/USDS_USDT_SPUSDT_PAU"
+        ],
+        "0xe3efee79202351ad64bb73712079e37726f09bcdd2010725adb10a4b569deb93": [
+          "SPUSDT_PAU/TRANSFER_ASSET/USDT_SPUSDT"
+        ],
+        "0xf8bd106f07ccc5db04c54a164e868c809cc624d434815c0e5ac6e77656d6b9f9": [
+          "SPUSDT_PAU/LAYER_ZERO/USDT0_ARBITRUM"
+        ],
+        "0xfbbbd09071ebea2547c782b262294ad415fc461fb9749d35fa4569ec1f43c644": [
+          "SPUSDT_PAU/ERC4626/SUSDS"
+        ]
+      }
+    }
+  },
+  "8453": {
+    "0x5E311e8BCe95F4e8d4920E70985ED4aC122a838A": {
+      "controllers": {
+        "SLL_PAU": "0xd864bF1Ea2f78Dc2013E3FC7e4C474383BE9d456"
+      },
+      "pre": {
+        "0x0476a9fd902eafdb5bcdabd9f0523dd7aacf7aa0c38c0e6ab912f5fed00f8e11": [
+          "SLL_PAU/CCTP/ETHEREUM"
+        ],
+        "0x90b598dae614822d554ec4f627bb5feab505106473a7911f34b36c0b3b9695c7": [
+          "SLL_PAU/CCTP/ETHEREUM"
+        ]
+      },
+      "post": {
+        "0x0476a9fd902eafdb5bcdabd9f0523dd7aacf7aa0c38c0e6ab912f5fed00f8e11": [
+          "SLL_PAU/CCTP/ETHEREUM"
+        ],
+        "0x90b598dae614822d554ec4f627bb5feab505106473a7911f34b36c0b3b9695c7": [
+          "SLL_PAU/CCTP/ETHEREUM"
+        ]
+      }
+    }
+  },
+  "42161": {
+    "0x4824C4336a1a11979068A544958dCe5D49B42752": {
+      "controllers": {
+        "SLL_PAU": "0x04ACB9e9bbd64A425677edC535D6B30cfD74E42f"
+      },
+      "pre": {
+        "0x0476a9fd902eafdb5bcdabd9f0523dd7aacf7aa0c38c0e6ab912f5fed00f8e11": [
+          "SLL_PAU/CCTP/ETHEREUM"
+        ],
+        "0x90b598dae614822d554ec4f627bb5feab505106473a7911f34b36c0b3b9695c7": [
+          "SLL_PAU/CCTP/ETHEREUM"
+        ]
+      },
+      "post": {
+        "0x0476a9fd902eafdb5bcdabd9f0523dd7aacf7aa0c38c0e6ab912f5fed00f8e11": [
+          "SLL_PAU/CCTP/ETHEREUM"
+        ],
+        "0x90b598dae614822d554ec4f627bb5feab505106473a7911f34b36c0b3b9695c7": [
+          "SLL_PAU/CCTP/ETHEREUM"
+        ]
+      }
+    },
+    "0x2a29f549191d705C82EC490FF7063ADA41df93Ce": {
+      "controllers": {
+        "SPUSDT_PAU": "0x4004B6c44c92B7293C409B6DC4FA47D9029151E5"
+      },
+      "pre": {
+        "0x848f12eb0a19b9a33294615f6ba284a2f74a1d98d218fec1ce52f19e106c9ac2": [
+          "SPUSDT_PAU/SPARK_VAULT/SPUSDT"
+        ],
+        "0xa55538975929472a1a221101825aabfc029a2d978dc641996bb2804531e2b200": [
+          "SPUSDT_PAU/TRANSFER_ASSET/USDT0_SPUSDT"
+        ],
+        "0xdb48540e73f39416116d98cb5a757eb84bd98f718175a0cbfacff5f594ca1466": [
+          "SPUSDT_PAU/LAYER_ZERO/USDT0_ETHEREUM"
+        ]
+      },
+      "post": {
+        "0x848f12eb0a19b9a33294615f6ba284a2f74a1d98d218fec1ce52f19e106c9ac2": [
+          "SPUSDT_PAU/SPARK_VAULT/SPUSDT"
+        ],
+        "0xa55538975929472a1a221101825aabfc029a2d978dc641996bb2804531e2b200": [
+          "SPUSDT_PAU/TRANSFER_ASSET/USDT0_SPUSDT"
+        ],
+        "0xdb48540e73f39416116d98cb5a757eb84bd98f718175a0cbfacff5f594ca1466": [
+          "SPUSDT_PAU/LAYER_ZERO/USDT0_ETHEREUM"
+        ]
+      }
+    }
+  },
+  "196": {
+    "0xBC3Ea763532aA0dec71449414b85ca66c6dD63e2": {
+      "controllers": {
+        "SPUSDC_PAU": "0x8d19d306cA6075f74B26B150383379aedB0250f6"
+      },
+      "pre": {
+        "0x0476a9fd902eafdb5bcdabd9f0523dd7aacf7aa0c38c0e6ab912f5fed00f8e11": [
+          "SPUSDC_PAU/CCTP/ETHEREUM"
+        ],
+        "0x2c11311ef43793ee64f8eec120de75492c669640bb6ad573378b3bfe9d5a53d8": [
+          "SPUSDC_PAU/ERC4626/SPARK_BLUE_CHIP_USDC"
+        ],
+        "0x4f7a494b312eeff66ab05cd13eea04c93806bcc1727fa195d241603f80978bfa": [
+          "SPUSDC_PAU/TRANSFER_ASSET/USDC_SPUSDC"
+        ],
+        "0x73cb0c33c78ce7294cdce25d9b2b3ca7632d1f0dc15e29334fd9f86f19b2a1ff": [
+          "SPUSDC_PAU/SPARK_VAULT/SPUSDC"
+        ],
+        "0x90b598dae614822d554ec4f627bb5feab505106473a7911f34b36c0b3b9695c7": [
+          "SPUSDC_PAU/CCTP/ETHEREUM"
+        ],
+        "0xec9ffae85e496cb8b63f0b185bdf59950217c687d55a1a11a27c81ec2eb933f5": [
+          "SPUSDC_PAU/ERC4626/SPARK_BLUE_CHIP_USDC"
+        ]
+      },
+      "post": {
+        "0x0476a9fd902eafdb5bcdabd9f0523dd7aacf7aa0c38c0e6ab912f5fed00f8e11": [
+          "SPUSDC_PAU/CCTP/ETHEREUM"
+        ],
+        "0x2c11311ef43793ee64f8eec120de75492c669640bb6ad573378b3bfe9d5a53d8": [
+          "SPUSDC_PAU/ERC4626/SPARK_BLUE_CHIP_USDC"
+        ],
+        "0x4f7a494b312eeff66ab05cd13eea04c93806bcc1727fa195d241603f80978bfa": [
+          "SPUSDC_PAU/TRANSFER_ASSET/USDC_SPUSDC"
+        ],
+        "0x73cb0c33c78ce7294cdce25d9b2b3ca7632d1f0dc15e29334fd9f86f19b2a1ff": [
+          "SPUSDC_PAU/SPARK_VAULT/SPUSDC"
+        ],
+        "0x90b598dae614822d554ec4f627bb5feab505106473a7911f34b36c0b3b9695c7": [
+          "SPUSDC_PAU/CCTP/ETHEREUM"
+        ],
+        "0xec9ffae85e496cb8b63f0b185bdf59950217c687d55a1a11a27c81ec2eb933f5": [
+          "SPUSDC_PAU/ERC4626/SPARK_BLUE_CHIP_USDC"
+        ]
+      }
+    }
+  }
+}

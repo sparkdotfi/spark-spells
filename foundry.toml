@@ -4,6 +4,7 @@ out = 'out'
 libs = ['lib']
 fs_permissions = [
     { access = "read", path = "./out" },
+    { access = "read", path = "./src/proposals" },
     { access = "write", path = "./reports" }
 ]
 solc = "0.8.34"

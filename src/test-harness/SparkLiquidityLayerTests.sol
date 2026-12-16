@@ -79,7 +79,7 @@ import {
     IV4QuoterLike
 } from "../interfaces/Interfaces.sol";
 
-import { SpellRunner } from "./SpellRunner.sol";
+import { PAUIntegrationTests } from "./PAUIntegrationTests.sol";
 
 interface IAdministeredAgentLike {
 
@@ -158,7 +158,7 @@ interface IPAUControllerLike {
 }
 
 // TODO: expand on this on https://github.com/marsfoundation/spark-spells/issues/65
-abstract contract SparkLiquidityLayerTests is SpellRunner {
+abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
     using SafeERC20 for IERC20;
 
@@ -416,9 +416,6 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
     address internal constant SYRUP                = 0x643C4E15d7d62Ad0aBeC4a9BD4b001aA3Ef52d66;
     address internal constant USDS_SPK_FARM        = 0x173e314C7635B45322cd8Cb14f44b312e079F3af;
 
-    uint32  internal constant LZ_EID_ARBITRUM    = 30110;
-    uint32  internal constant LZ_EID_ETHEREUM    = 30101;
-    uint32  internal constant LZ_EID_XLAYER      = 30274;
     address internal constant LZ_ENDPOINT        = 0x1a44076050125825900e736c501f859c50fE728c;
     bytes32 internal constant PACKET_SENT_TOPIC  = keccak256("PacketSent(bytes,bytes,address)");
     address internal constant USDT_OFT           = 0x6C96dE32CEa08842dcc4058c14d3aaAD7Fa41dee;
@@ -4950,14 +4947,6 @@ abstract contract SparkLiquidityLayerTests is SpellRunner {
         }
 
         newArray[array.length] = value;
-    }
-
-    function _contains(bytes32[] memory array, bytes32 value) internal pure returns (bool) {
-        for (uint256 i = 0; i < array.length; ++i) {
-            if (array[i] == value) return true;
-        }
-
-        return false;
     }
 
     function _removeAndReturnFound(bytes32[] memory array, bytes32 value) internal pure returns (bytes32[] memory newArray, bool found) {
