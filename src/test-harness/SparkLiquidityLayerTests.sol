@@ -2430,19 +2430,18 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
 
         IERC20 domainUsdc;
         uint32 domainCctpId;
-        Bridge storage bridge;
 
         if (domainId == ChainIdUtils.ArbitrumOne()) {
             domainUsdc   = IERC20(Arbitrum.USDC);
             domainCctpId = CCTPForwarder.DOMAIN_ID_CIRCLE_ARBITRUM_ONE;
-            bridge       = chainData[domainId].bridges[3];
         } else if (domainId == ChainIdUtils.Base()) {
             domainUsdc   = IERC20(Base.USDC);
             domainCctpId = CCTPForwarder.DOMAIN_ID_CIRCLE_BASE;
-            bridge       = chainData[domainId].bridges[2];
         } else {
             revert("SLL/unknown domain");
         }
+
+        Bridge storage bridge = _bridge(domainId, BridgeType.CCTP_V2);
 
         IERC20 usdc = IERC20(Ethereum.USDC);
 
@@ -2577,7 +2576,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         require(usdcAmount != 0, "SLL/_bridgeUSDCToMainnet/usdcAmount must be greater than 0");
 
         IERC20 domainUsdc;
-        Bridge storage bridge = chainData[domainId].bridges[1];
+        Bridge storage bridge = _bridge(domainId, BridgeType.CCTP);
 
         if (domainId == ChainIdUtils.ArbitrumOne()) {
             domainUsdc = IERC20(Arbitrum.USDC);
@@ -2656,17 +2655,16 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         require(usdcAmount != 0, "SLL/_bridgeUSDCToMainnet_pau/usdcAmount must be greater than 0");
 
         IERC20 domainUsdc;
-        Bridge storage bridge;
 
         if (domainId == ChainIdUtils.ArbitrumOne()) {
             domainUsdc = IERC20(Arbitrum.USDC);
-            bridge = chainData[domainId].bridges[3];
         } else if (domainId == ChainIdUtils.Base()) {
             domainUsdc = IERC20(Base.USDC);
-            bridge = chainData[domainId].bridges[2];
         } else {
             revert("SLL/unknown domain");
         }
+
+        Bridge storage bridge = _bridge(domainId, BridgeType.CCTP_V2);
 
         chainData[domainId].domain.selectFork();
 

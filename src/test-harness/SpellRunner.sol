@@ -143,6 +143,25 @@ abstract contract SpellRunner is Test {
         chainData[ChainIdUtils.XLayer()].domain      = getChain("xlayer").createFork(_forkBlocks[ChainIdUtils.XLayer()]);
     }
 
+    /// @dev The chain's only bridge of `bridgeType`, independent of the order `_setupDomains` adds bridges in.
+    function _bridge(uint256 chainId, BridgeType bridgeType) internal view returns (Bridge storage bridge) {
+        Bridge[] storage bridges = chainData[chainId].bridges;
+
+        uint256 found = type(uint256).max;
+
+        for (uint256 i = 0; i < bridges.length; ++i) {
+            if (bridges[i].bridgeType != bridgeType) continue;
+
+            require(found == type(uint256).max, "SpellRunner/several-bridges-of-type");
+
+            found = i;
+        }
+
+        require(found != type(uint256).max, "SpellRunner/no-bridge-of-type");
+
+        return bridges[found];
+    }
+
     function _checkpoint() internal view returns (string memory) {
         return vm.readFile(string.concat(vm.projectRoot(), "/", CHECKPOINT_PATH));
     }
