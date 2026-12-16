@@ -25,7 +25,7 @@ jobs:
         with:
           version: v1.5.1
 
-      - name: Check rate limit key files
+      - name: Check rate limit key checkpoint
         env:
           MAINNET_RPC_URL: ${{secrets.MAINNET_RPC_URL}}
           OPTIMISM_RPC_URL: ${{secrets.OPTIMISM_RPC_URL}}
@@ -36,13 +36,10 @@ jobs:
           RH_RPC_URL: ${{secrets.RH_RPC_URL}}
           XLAYER_RPC_URL: ${{secrets.XLAYER_RPC_URL}}
         run: |
-          # Merged key files on master are the trusted checkpoints the key sets are derived from.
+          # The checkpoint on master is trusted; only logs since its blocks are fetched.
           git fetch --no-tags --depth=1 origin master
-          for file in src/proposals/*/rate-limit-keys.json; do
-            [ -e "$file" ] || continue
-            python3 script/rate_limit_keys.py check    "$(dirname "$file")"
-            python3 script/rate_limit_keys.py coverage "$(dirname "$file")"
-          done
+          python3 script/rate_limit_keys.py check
+          python3 script/rate_limit_keys.py coverage
 
       - name: Run Forge tests
         env:
@@ -57,7 +54,6 @@ jobs:
           UNICHAIN_RPC_URL: ${{secrets.UNICHAIN_RPC_URL}}
           RH_RPC_URL: ${{secrets.RH_RPC_URL}}
           XLAYER_RPC_URL: ${{secrets.XLAYER_RPC_URL}}
-          ETHERSCAN_API_KEY: ${{secrets.ETHERSCAN_API_KEY}}
         run: |
           forge test -vvv
         id: test

@@ -277,9 +277,16 @@ abstract contract PAUE2EHelpers is SpellRunner {
     /**********************************************************************************************/
 
     function _keyFile() internal view returns (string memory) {
-        return vm.readFile(
-            string.concat(vm.projectRoot(), "/src/proposals/", vm.toString(_spellId), "/rate-limit-keys.json")
-        );
+        return _checkpoint();
+    }
+
+    /// @dev The RateLimits contracts the checkpoint covers on a chain (none if it only gives the chain's fork block).
+    function _keyFileRateLimitsOf(string memory json, string memory chainId) internal view returns (string[] memory) {
+        string memory path = string.concat("$['", chainId, "'].rateLimits");
+
+        if (!vm.keyExistsJson(json, path)) return new string[](0);
+
+        return vm.parseJsonKeys(json, path);
     }
 
     function _keyFileRateLimits() internal view returns (KeyFileRateLimits[] memory entries) {
@@ -290,7 +297,7 @@ abstract contract PAUE2EHelpers is SpellRunner {
         uint256 count;
 
         for (uint256 i; i < chainIds.length; ++i) {
-            count += vm.parseJsonKeys(json, string.concat("$['", chainIds[i], "']")).length;
+            count += _keyFileRateLimitsOf(json, chainIds[i]).length;
         }
 
         entries = new KeyFileRateLimits[](count);
@@ -298,10 +305,10 @@ abstract contract PAUE2EHelpers is SpellRunner {
         uint256 index;
 
         for (uint256 i; i < chainIds.length; ++i) {
-            string[] memory rateLimits = vm.parseJsonKeys(json, string.concat("$['", chainIds[i], "']"));
+            string[] memory rateLimits = _keyFileRateLimitsOf(json, chainIds[i]);
 
             for (uint256 j; j < rateLimits.length; ++j) {
-                string memory path = string.concat("$['", chainIds[i], "']['", rateLimits[j], "'].controllers");
+                string memory path = string.concat("$['", chainIds[i], "'].rateLimits['", rateLimits[j], "'].controllers");
 
                 string[]  memory names       = vm.parseJsonKeys(json, path);
                 address[] memory controllers = new address[](names.length);
@@ -338,10 +345,10 @@ abstract contract PAUE2EHelpers is SpellRunner {
         uint256 count;
 
         for (uint256 i; i < chainIds.length; ++i) {
-            string[] memory rateLimits = vm.parseJsonKeys(json, string.concat("$['", chainIds[i], "']"));
+            string[] memory rateLimits = _keyFileRateLimitsOf(json, chainIds[i]);
 
             for (uint256 j; j < rateLimits.length; ++j) {
-                string memory path = string.concat("$['", chainIds[i], "']['", rateLimits[j], "'].", phase);
+                string memory path = string.concat("$['", chainIds[i], "'].rateLimits['", rateLimits[j], "'].", phase);
 
                 if (vm.keyExistsJson(json, path)) count += vm.parseJsonKeys(json, path).length;
             }
@@ -352,10 +359,10 @@ abstract contract PAUE2EHelpers is SpellRunner {
         uint256 index;
 
         for (uint256 i; i < chainIds.length; ++i) {
-            string[] memory rateLimits = vm.parseJsonKeys(json, string.concat("$['", chainIds[i], "']"));
+            string[] memory rateLimits = _keyFileRateLimitsOf(json, chainIds[i]);
 
             for (uint256 j; j < rateLimits.length; ++j) {
-                string memory path = string.concat("$['", chainIds[i], "']['", rateLimits[j], "'].", phase);
+                string memory path = string.concat("$['", chainIds[i], "'].rateLimits['", rateLimits[j], "'].", phase);
 
                 if (!vm.keyExistsJson(json, path)) continue;
 

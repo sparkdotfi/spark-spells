@@ -71,11 +71,11 @@ abstract contract SpellRunner is Test {
 
     uint256 internal immutable _spellId;
 
-    uint256 internal _blockDate;
+    // Project-wide checkpoint: per chain, the fork block every spell test runs at, and the rate limit keys that are
+    // live at that block (see `script/rate_limit_keys.py` and `PAUE2EHelpers`).
+    string internal constant CHECKPOINT_PATH = "checkpoints/rate-limit-keys.json";
 
-    // Fork block per chain. When pinned by a spell's test for a chain, it is used instead of resolving `_blockDate`
-    // through Etherscan, so `setUp` (which runs once per test function) makes no Etherscan calls for that chain.
-    // Once the forks are created it holds the fork block of every chain.
+    // Fork block per chain, from the checkpoint.
     mapping(uint256 chainId => uint256 blockNumber) internal _forkBlocks;
 
     mapping(uint256 chainId => DomainData data) internal chainData;
@@ -101,7 +101,7 @@ abstract contract SpellRunner is Test {
     /*** State-Modifying Functions                                                              ***/
     /**********************************************************************************************/
 
-    function _setupBlocksFromDate(uint256 date) internal {
+    function _setupForks() internal {
         setChain("unichain", ChainData({
             name    : "Unichain",
             rpcUrl  : vm.envString("UNICHAIN_RPC_URL"),
@@ -120,31 +120,31 @@ abstract contract SpellRunner is Test {
             chainId : 196
         }));
 
-        uint256[] memory blocks = _getBlocksFromDate(date);
-
-        console.log("Mainnet block:  ", blocks[0]);
-        console.log("Base block:     ", blocks[1]);
-        console.log("Gnosis block:   ", blocks[2]);
-        console.log("Arbitrum block: ", blocks[3]);
-        console.log("Optimism block: ", blocks[4]);
-        console.log("Unichain block: ", blocks[5]);
-        console.log("Avalanche block:", blocks[6]);
-        console.log("Robinhood block:", blocks[7]);
-        console.log("XLayer block:   ", blocks[8]);
-
-        chainData[ChainIdUtils.Ethereum()].domain    = getChain("mainnet").createFork(blocks[0]);
-        chainData[ChainIdUtils.Base()].domain        = getChain("base").createFork(blocks[1]);
-        chainData[ChainIdUtils.Gnosis()].domain      = getChain("gnosis_chain").createFork(blocks[2]);
-        chainData[ChainIdUtils.ArbitrumOne()].domain = getChain("arbitrum_one").createFork(blocks[3]);
-        chainData[ChainIdUtils.Optimism()].domain    = getChain("optimism").createFork(blocks[4]);
-        chainData[ChainIdUtils.Unichain()].domain    = getChain("unichain").createFork(blocks[5]);
-        chainData[ChainIdUtils.Avalanche()].domain   = getChain("avalanche").createFork(blocks[6]);
-        chainData[ChainIdUtils.Robinhood()].domain   = getChain("robinhood_chain").createFork(blocks[7]);
-        chainData[ChainIdUtils.XLayer()].domain      = getChain("xlayer").createFork(blocks[8]);
+        string memory checkpoint = _checkpoint();
 
         for (uint256 i = 0; i < allChains.length; ++i) {
-            _forkBlocks[allChains[i]] = blocks[i];
+            string memory path = string.concat("$['", vm.toString(allChains[i]), "'].block");
+
+            require(vm.keyExistsJson(checkpoint, path), string.concat("SpellRunner/no-fork-block: ", vm.toString(allChains[i])));
+
+            _forkBlocks[allChains[i]] = vm.parseJsonUint(checkpoint, path);
+
+            require(_forkBlocks[allChains[i]] != 0, string.concat("SpellRunner/zero-fork-block: ", vm.toString(allChains[i])));
         }
+
+        chainData[ChainIdUtils.Ethereum()].domain    = getChain("mainnet").createFork(_forkBlocks[ChainIdUtils.Ethereum()]);
+        chainData[ChainIdUtils.Base()].domain        = getChain("base").createFork(_forkBlocks[ChainIdUtils.Base()]);
+        chainData[ChainIdUtils.Gnosis()].domain      = getChain("gnosis_chain").createFork(_forkBlocks[ChainIdUtils.Gnosis()]);
+        chainData[ChainIdUtils.ArbitrumOne()].domain = getChain("arbitrum_one").createFork(_forkBlocks[ChainIdUtils.ArbitrumOne()]);
+        chainData[ChainIdUtils.Optimism()].domain    = getChain("optimism").createFork(_forkBlocks[ChainIdUtils.Optimism()]);
+        chainData[ChainIdUtils.Unichain()].domain    = getChain("unichain").createFork(_forkBlocks[ChainIdUtils.Unichain()]);
+        chainData[ChainIdUtils.Avalanche()].domain   = getChain("avalanche").createFork(_forkBlocks[ChainIdUtils.Avalanche()]);
+        chainData[ChainIdUtils.Robinhood()].domain   = getChain("robinhood_chain").createFork(_forkBlocks[ChainIdUtils.Robinhood()]);
+        chainData[ChainIdUtils.XLayer()].domain      = getChain("xlayer").createFork(_forkBlocks[ChainIdUtils.XLayer()]);
+    }
+
+    function _checkpoint() internal view returns (string memory) {
+        return vm.readFile(string.concat(vm.projectRoot(), "/", CHECKPOINT_PATH));
     }
 
     // `XLAYER_RPC_URL` if set and non-empty (CI exports unset secrets as empty strings), else the public endpoint.
@@ -156,8 +156,6 @@ abstract contract SpellRunner is Test {
 
     /// @dev to be called in setUp
     function _setupDomains() internal {
-        require(_blockDate != 0, "Block Date not set");
-
         allChains.push(ChainIdUtils.Ethereum());
         allChains.push(ChainIdUtils.Base());
         allChains.push(ChainIdUtils.Gnosis());
@@ -168,7 +166,7 @@ abstract contract SpellRunner is Test {
         allChains.push(ChainIdUtils.Robinhood());
         allChains.push(ChainIdUtils.XLayer());
 
-        _setupBlocksFromDate(_blockDate);
+        _setupForks();
 
         // We default to Ethereum domain
         chainData[ChainIdUtils.Ethereum()].domain.selectFork();
@@ -518,86 +516,6 @@ abstract contract SpellRunner is Test {
                 chainData[chainId].bridges[j].lastDestinationLogIndex = 0;
             }
         }
-    }
-
-    function _getBlocksFromDate(uint256 date) internal returns (uint256[] memory blocks) {
-        blocks = new uint256[](allChains.length);
-
-        for (uint256 i; i < allChains.length; ++i) {
-            if (_forkBlocks[allChains[i]] != 0) {
-                blocks[i] = _forkBlocks[allChains[i]];
-                continue;
-            }
-
-            // TODO: Remove this once Robinhood and XLayer are added https://api.etherscan.io/v2/chainlist
-            if (allChains[i] == ChainIdUtils.Robinhood() || allChains[i] == ChainIdUtils.XLayer()) {
-                blocks[i] = _getBlockFromTimestampBinarySearch(allChains[i], date, 10_000_000);
-                continue;
-            }
-
-            string[] memory inputs = new string[](8);
-            inputs[0] = "curl";
-            inputs[1] = "-s";
-            inputs[2] = "--request";
-            inputs[3] = "GET";
-            inputs[4] = "--url";
-            inputs[5] = string(abi.encodePacked("https://api.etherscan.io/v2/api?apiKey=", vm.envString("ETHERSCAN_API_KEY"), "&module=block&action=getblocknobytime&chainid=", vm.toString(allChains[i]), "&timestamp=", vm.toString(date), "&closest=after"));
-            inputs[6] = "--header";
-            inputs[7] = "accept: application/json";
-
-            string memory response;
-
-            for (uint256 i; i < 10; i++) {
-                response = string(vm.ffi(inputs));
-
-                if (_isEqual(vm.parseJsonString(response, string(abi.encodePacked(".message"))), "NOTOK")) {
-                    vm.sleep(1000);  // Prevent rate limiting from Etherscan (5 calls/second)
-                    continue;
-                }
-
-                break;
-            }
-
-            blocks[i] = vm.parseJsonUint(response, string(abi.encodePacked(".result")));
-        }
-    }
-
-    function _getBlockFromTimestampBinarySearch(uint256 chainId, uint256 searchTimestamp, uint256 maxBlocks) internal returns (uint256) {
-        vm.createSelectFork(getChain(chainId).rpcUrl);
-
-        uint256 endBlock     = block.number;
-        uint256 startBlock   = endBlock - maxBlocks;
-        uint256 bestAbsDelta = type(uint256).max;  // Initialize to max uint256 to ensure the first comparison is always smaller
-
-        uint256 bestBlock;
-
-        while (startBlock <= endBlock) {
-
-            uint256 midBlock = (startBlock + endBlock) / 2;
-
-            vm.createSelectFork(getChain(chainId).rpcUrl, midBlock);
-
-            if (block.timestamp == searchTimestamp) return midBlock; // Exact match
-
-            uint256 absDelta = block.timestamp >= searchTimestamp
-                ? (block.timestamp - searchTimestamp)
-                : (searchTimestamp - block.timestamp);
-
-            // Update the best block if the absolute difference is smaller
-            if (absDelta < bestAbsDelta) {
-                bestAbsDelta = absDelta;
-                bestBlock    = midBlock;
-            }
-
-            // Binary search decision
-            if (block.timestamp < searchTimestamp) {
-                startBlock = midBlock + 1;  // Move forwards
-            } else {
-                endBlock = midBlock - 1;  // Move backwards
-            }
-        }
-
-        return bestBlock;
     }
 
     function _testPayloadBytecodeMatches(uint256 chainId) internal onChain(chainId) {

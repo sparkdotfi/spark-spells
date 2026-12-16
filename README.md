@@ -13,28 +13,29 @@ Do it manually by following [spell-caster readme](https://github.com/marsfoundat
 Every rate limit key that is live on a PAU's RateLimits contract must be exercised by an end-to-end test, before and
 after the spell. Three pieces make that hold without any test depending on another:
 
-- `src/proposals/<spell>/rate-limit-keys.json` lists, per chain and RateLimits contract, the fork block it is taken at,
-  the controllers that use it and the keys that are live before (`pre`) and after (`post`) the spell, each with the
-  labels (`<CONTROLLER>/<FACET>/<INSTANCE>`) of the tests that own it. RateLimits contracts of legacy ALM controllers are
-  listed under the controller name `ALM` with unlabelled keys; the legacy batch E2E tests read their keys from here.
+- `checkpoints/rate-limit-keys.json` is project-wide. Per chain it gives the fork block every spell test runs at and,
+  per RateLimits contract, the controllers that use it and the keys that are live at that block (`pre`) and after the
+  spell under test (`post`), each with the labels (`<CONTROLLER>/<FACET>/<INSTANCE>`) of the tests that own it.
+  RateLimits contracts of legacy ALM controllers are listed under the controller name `ALM` with unlabelled keys; the
+  legacy batch E2E tests read their keys from here.
 - `src/test-harness/PAUIntegrationTests.sol` has one test per label and phase, named
   `test_<CHAIN>_<CONTROLLER>_<pre|post>_<FACET>_<INSTANCE>`. Each calls a helper from `PAUE2EHelpers.sol` that takes the
   controller and the integration's parameters, and asserts that the keys it exercised are exactly its label's keys.
   `test_PAU_rateLimitKeyFile_*` check that `post` follows from `pre` and the spell's rate limit changes, that every
   enabled integration has a label, and that every listed controller uses its RateLimits contract.
-- `script/rate_limit_keys.py` keeps the file in step with the chain at the spell's pinned fork blocks. A merged key file
-  is trusted as a checkpoint: each `pre` set is the newest key file on `origin/master` (or `--base <ref>`) for that
-  RateLimits contract, with only the `RateLimitDataSet` logs since its block applied, over RPC. No block explorer API is
-  used, and the Solidity tests make no network calls for keys.
+- `script/rate_limit_keys.py` keeps the checkpoint in step with the chain. The checkpoint on `origin/master` (or
+  `--base <ref>`) is trusted, so a `pre` set is derived from it plus only the `RateLimitDataSet` logs since its block,
+  over RPC. No block explorer API is used, and the Solidity tests make no network calls for blocks or keys.
 
 ```bash
-python3 script/rate_limit_keys.py update   src/proposals/<spell>  # rebuild `pre` from the checkpoint, keeping labels
-python3 script/rate_limit_keys.py check    src/proposals/<spell>  # `pre` matches, and every PAU key is labelled
-python3 script/rate_limit_keys.py coverage src/proposals/<spell>  # every label has its test, and vice versa
+python3 script/rate_limit_keys.py update --head                 # move every chain to its latest block
+python3 script/rate_limit_keys.py update --block Ethereum=<n>   # or move chosen chains to chosen blocks
+python3 script/rate_limit_keys.py check                         # blocks and `pre` match, every PAU key is labelled
+python3 script/rate_limit_keys.py coverage                      # every label has its test, and vice versa
 ```
 
-For a new spell: pin its fork blocks, copy the previous spell's file, run `update`, label any new keys, and run the
-suite. `test_PAU_rateLimitKeyFile_postKeysFollowFromSpell` prints any `post` key the spell adds or removes. Add a `post`
-test for each integration the spell onboards and remove the tests of those it offboards. Keys that are live before
-their integration can be used get a staged test that asserts why.
+For a new spell: move the checkpoint to the spell's fork blocks with `update`, label any new keys, and run the suite.
+`update` keeps the spell's own `post` changes on top of the new `pre`. `test_PAU_rateLimitKeyFile_postKeysFollowFromSpell`
+prints any `post` key the spell adds or removes. Add a `post` test for each integration the spell onboards and remove the
+tests of those it offboards. Keys that are live before their integration can be used get a staged test that asserts why.
 

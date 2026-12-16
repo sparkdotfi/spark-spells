@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Maintain and check a spell's committed rate limit key file (`rate-limit-keys.json`).
+"""Maintain and check the project's checkpoint, `checkpoints/rate-limit-keys.json`.
 
-The file lists, for every RateLimits contract the tests cover, the keys that are live at the spell's fork block (`pre`)
-and after the spell executes (`post`), and the labels of the tests that own each key:
+The checkpoint gives, per chain, the fork block every spell test runs at and, for every RateLimits contract the tests
+cover, the keys that are live at that block (`pre`) and after the spell under test executes (`post`), with the labels of
+the tests that own each key:
 
     {
       "<chainId>": {
-        "<rateLimits>": {
-          "block":       <fork block the `pre` set is taken at>,
-          "controllers": { "<CONTROLLER_NAME>": "<controller>" },
-          "pre":  { "<key>": ["<CONTROLLER_NAME>/<FACET>/<INSTANCE>", ...] },
-          "post": { "<key>": ["<CONTROLLER_NAME>/<FACET>/<INSTANCE>", ...] }
+        "block": <fork block>,
+        "rateLimits": {
+          "<rateLimits>": {
+            "controllers": { "<CONTROLLER_NAME>": "<controller>" },
+            "pre":  { "<key>": ["<CONTROLLER_NAME>/<FACET>/<INSTANCE>", ...] },
+            "post": { "<key>": ["<CONTROLLER_NAME>/<FACET>/<INSTANCE>", ...] }
+          }
         }
       }
     }
@@ -18,28 +21,28 @@ and after the spell executes (`post`), and the labels of the tests that own each
 A RateLimits contract used only by a legacy (spark-alm-controller) controller lists it as "ALM". Its keys have no
 labels (`[]`): the legacy batch E2E tests cover them.
 
-Key sets are never fetched from a block explorer, and the Solidity tests make no network calls for them. A merged key
-file is trusted: the `pre` set of a RateLimits contract is the `pre` set of the newest key file on the base ref (default
-`origin/master`) for that contract, at that file's `block`, with the `RateLimitDataSet` logs between that block and this
-spell's fork block applied (plain RPC `eth_getLogs`). Past logs cannot change, so only that window is fetched. With no
-such checkpoint (the first key file, or a new RateLimits contract) the whole history from the contract's deployment is
-fetched once.
+The checkpoint on the base ref (default `origin/master`) is trusted: it was reviewed and merged, and past logs cannot
+change. A `pre` set is therefore that checkpoint's `pre` set with only the `RateLimitDataSet` logs between its block and
+the new block applied, over plain RPC `eth_getLogs`. The whole history from the contract's deployment is fetched only for
+a RateLimits contract the base checkpoint does not have. No block explorer API is used, and the Solidity tests make no
+network calls for keys.
 
-Commands (each takes the spell's proposal directory, e.g. `src/proposals/20261203`, and optionally `--base <git ref>`):
+Commands (`--base <git ref>` overrides the base ref):
 
-    update    Rebuild every `pre` key set as above. Labels of keys that are still live are kept; new keys are labelled
-              "UNLABELED"; a missing `post` is seeded from `pre`. The `post` set itself is checked by the Solidity suite,
-              which prints the expected set when it differs.
-    check     Fail if any `block` is not the spell's fork block, if any `pre` key set differs from the one derived as
-              above, or if any key of a PAU controller is unlabelled.
-    coverage  Fail unless every (chain, controller, label, phase) in the file has exactly one test named
-              `test_<CHAIN>_<CONTROLLER>_<phase>_<FACET>_<INSTANCE>`, and no such test lacks a file entry.
+    update [--head] [--block <chain>=<block> ...]
+              Move the given chains (`--head`: every chain, to its latest block) to new fork blocks and rebuild every
+              `pre` set. Labels of keys that stay live are kept; new keys of PAU controllers are labelled "UNLABELED".
+              `post` keeps the spell's own changes (keys it adds or removes relative to `pre`) on top of the new `pre`.
+              The Solidity suite checks `post` against the spell's events and prints the expected set when it differs.
+    check     Fail if a chain has no fork block, a fork block is behind the base checkpoint, a `pre` set differs from the
+              one derived as above, or a key of a PAU controller is unlabelled.
+    coverage  Fail unless every (chain, controller, label, phase) in the checkpoint has exactly one test named
+              `test_<CHAIN>_<CONTROLLER>_<phase>_<FACET>_<INSTANCE>`, and no such test lacks an entry.
 
-RPC URLs come from the same environment variables forge uses (MAINNET_RPC_URL, BASE_RPC_URL, ...). Fork blocks are read
-from the `forkBlocks[ChainIdUtils.<Chain>()] = <block>;` lines in the spell's test file.
+`<chain>` is a chain id or a ChainIdUtils name (e.g. `ArbitrumOne`). RPC URLs come from the same environment variables
+forge uses (MAINNET_RPC_URL, BASE_RPC_URL, ...).
 """
 
-import glob
 import json
 import os
 import re
@@ -49,10 +52,10 @@ import urllib.error
 import urllib.request
 
 RATE_LIMIT_DATA_SET = "0x356822943b80f809508a684c67d901d5c13b6a22161bf07d510e50a6cb727028"
-MAX_UINT256 = 2**256 - 1
 UNLABELED = "UNLABELED"
 LEGACY_CONTROLLER = "ALM"
-KEY_FILE_NAME = "rate-limit-keys.json"
+CHECKPOINT = "checkpoints/rate-limit-keys.json"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # ChainIdUtils name -> (chain id, RPC URL environment variable, default RPC URL, test name prefix)
 CHAINS = {
@@ -76,31 +79,42 @@ def fail(message):
     sys.exit(1)
 
 
-def key_file_path(spell_dir):
-    return os.path.join(spell_dir, KEY_FILE_NAME)
-
-
-def load_key_file(spell_dir):
-    path = key_file_path(spell_dir)
+def load_checkpoint():
+    path = os.path.join(ROOT, CHECKPOINT)
     if not os.path.exists(path):
         fail(f"{path} does not exist")
     with open(path) as f:
         return json.load(f)
 
 
-def write_key_file(spell_dir, data):
-    with open(key_file_path(spell_dir), "w") as f:
-        json.dump(data, f, indent=2)
+def write_checkpoint(data):
+    ordered = {chain_id: data[chain_id] for chain_id in sorted(data, key=int)}
+    with open(os.path.join(ROOT, CHECKPOINT), "w") as f:
+        json.dump(ordered, f, indent=2)
         f.write("\n")
 
 
-def fork_blocks(spell_dir):
-    blocks = {}
-    for path in glob.glob(os.path.join(spell_dir, "*.t.sol")):
-        with open(path) as f:
-            for name, block in re.findall(r"forkBlocks\[ChainIdUtils\.(\w+)\(\)\]\s*=\s*(\d+)\s*;", f.read()):
-                blocks[str(CHAINS[name][0])] = int(block)
-    return blocks
+def git(*args):
+    result = subprocess.run(["git", "-C", ROOT, *args], capture_output=True, text=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def load_base(base_ref):
+    if git("rev-parse", "--verify", "--quiet", f"{base_ref}^{{commit}}") is None:
+        fail(f"base ref {base_ref} not found (fetch it, or pass --base <ref>)")
+    content = git("show", f"{base_ref}:{CHECKPOINT}")
+    if content is None:
+        print(f"warning: no {CHECKPOINT} on {base_ref}, fetching every key set from deployment", file=sys.stderr)
+        return {}
+    return json.loads(content)
+
+
+def chain_id_of(name_or_id):
+    if name_or_id in CHAINS_BY_ID:
+        return name_or_id
+    if name_or_id in CHAINS:
+        return str(CHAINS[name_or_id][0])
+    fail(f"unknown chain {name_or_id!r}")
 
 
 def rpc_url(chain_id):
@@ -163,29 +177,6 @@ def deployment_block(url, address, block):
     return low
 
 
-def git(*args):
-    result = subprocess.run(["git", *args], capture_output=True, text=True)
-    return result.stdout if result.returncode == 0 else None
-
-
-def base_checkpoints(base_ref):
-    """(chain id, RateLimits) -> [(block, keys)] from every key file on `base_ref`."""
-    checkpoints = {}
-    if git("rev-parse", "--verify", "--quiet", f"{base_ref}^{{commit}}") is None:
-        print(f"warning: base ref {base_ref} not found, fetching every key set from deployment", file=sys.stderr)
-        return checkpoints
-    for path in (git("ls-tree", "-r", "--name-only", base_ref, "src/proposals") or "").split():
-        if os.path.basename(path) != KEY_FILE_NAME:
-            continue
-        data = json.loads(git("show", f"{base_ref}:{path}"))
-        for chain_id, rate_limits, entry in each_rate_limits(data):
-            if "block" not in entry:
-                continue  # Predates checkpoints.
-            keys = {key.lower() for key in entry.get("pre", {})}
-            checkpoints.setdefault((chain_id, rate_limits.lower()), []).append((entry["block"], keys, path))
-    return checkpoints
-
-
 def apply_logs(keys, logs):
     keys = set(keys)
     logs.sort(key=lambda log: (int(log["blockNumber"], 16), int(log["logIndex"], 16)))
@@ -198,72 +189,109 @@ def apply_logs(keys, logs):
     return keys
 
 
-def live_keys(chain_id, rate_limits, block, checkpoints):
-    """Keys whose most recent `RateLimitDataSet` up to `block` has a non-zero `maxAmount`."""
-    url = rpc_url(chain_id)
-    usable = [c for c in checkpoints.get((chain_id, rate_limits.lower()), []) if c[0] <= block]
-    if usable:
-        start, keys, source = max(usable, key=lambda c: c[0])
-        print(f"{chain_id} {rate_limits}: from checkpoint {source} at block {start}, logs {start + 1}..{block}")
-        if start == block:
-            return set(keys)
-        return apply_logs(keys, get_logs(url, rate_limits, start + 1, block))
-    print(f"{chain_id} {rate_limits}: no checkpoint, logs from deployment to {block}")
-    return apply_logs(set(), get_logs(url, rate_limits, deployment_block(url, rate_limits, block), block))
-
-
 def each_rate_limits(data):
-    for chain_id, entries in data.items():
+    for chain_id, chain in data.items():
         if chain_id not in CHAINS_BY_ID:
             fail(f"unknown chain id {chain_id}")
-        for rate_limits, entry in entries.items():
+        for rate_limits, entry in chain.get("rateLimits", {}).items():
             yield chain_id, rate_limits, entry
-
-
-def chain_keys(spell_dir, data, base_ref):
-    blocks      = fork_blocks(spell_dir)
-    checkpoints = base_checkpoints(base_ref)
-    for chain_id, rate_limits, entry in each_rate_limits(data):
-        if chain_id not in blocks:
-            fail(f"no pinned fork block for chain {chain_id} in {spell_dir}")
-        yield chain_id, rate_limits, entry, blocks[chain_id], live_keys(chain_id, rate_limits, blocks[chain_id], checkpoints)
 
 
 def is_legacy(entry):
     return set(entry.get("controllers", {})) == {LEGACY_CONTROLLER}
 
 
-def cmd_update(spell_dir, base_ref):
-    data = load_key_file(spell_dir)
-    for chain_id, rate_limits, entry, block, keys in chain_keys(spell_dir, data, base_ref):
-        old = {key.lower(): labels for key, labels in entry.get("pre", {}).items()}
-        for key in sorted(set(old) - keys):
-            print(f"{chain_id} {rate_limits}: dropped {key} {old[key]} (no longer live)")
-        for key in sorted(keys - set(old)):
+def live_keys(chain_id, rate_limits, block, base):
+    """Keys whose most recent `RateLimitDataSet` up to `block` has a non-zero `maxAmount`."""
+    url        = rpc_url(chain_id)
+    base_chain = base.get(chain_id, {})
+    base_entry = {k.lower(): v for k, v in base_chain.get("rateLimits", {}).items()}.get(rate_limits.lower())
+    if base_entry is not None:
+        start = base_chain["block"]
+        if start > block:
+            fail(f"chain {chain_id}: block {block} is behind the base checkpoint's {start}")
+        keys = {key.lower() for key in base_entry.get("pre", {})}
+        print(f"{chain_id} {rate_limits}: base checkpoint at {start}, logs {start + 1}..{block}")
+        return keys if start == block else apply_logs(keys, get_logs(url, rate_limits, start + 1, block))
+    print(f"{chain_id} {rate_limits}: not in the base checkpoint, logs from deployment to {block}")
+    return apply_logs(set(), get_logs(url, rate_limits, deployment_block(url, rate_limits, block), block))
+
+
+def lowered(phase_set):
+    return {key.lower(): labels for key, labels in phase_set.items()}
+
+
+def parse_options(args, allowed):
+    options = {"base": "origin/master", "head": False, "blocks": {}}
+    while args:
+        arg = args.pop(0)
+        if arg == "--base" and "base" in allowed and args:
+            options["base"] = args.pop(0)
+        elif arg == "--head" and "head" in allowed:
+            options["head"] = True
+        elif arg == "--block" and "block" in allowed and args and "=" in args[0]:
+            chain, block = args.pop(0).split("=", 1)
+            options["blocks"][chain_id_of(chain)] = int(block)
+        else:
+            fail(f"unexpected argument {arg!r}")
+    return options
+
+
+def cmd_update(args):
+    options = parse_options(args, {"base", "head", "block"})
+    data    = load_checkpoint()
+    base    = load_base(options["base"])
+    for chain_id in CHAINS_BY_ID:
+        chain = data.setdefault(chain_id, {"block": 0, "rateLimits": {}})
+        if options["head"]:
+            chain["block"] = int(rpc(rpc_url(chain_id), "eth_blockNumber", [])[0], 16)
+        if chain_id in options["blocks"]:
+            chain["block"] = options["blocks"][chain_id]
+        if not chain["block"]:
+            fail(f"chain {chain_id} has no fork block (pass --block {chain_id}=<block>)")
+        data[chain_id] = {"block": chain["block"], "rateLimits": chain.get("rateLimits", {})}
+    for chain_id, rate_limits, entry in each_rate_limits(data):
+        keys      = live_keys(chain_id, rate_limits, data[chain_id]["block"], base)
+        old_pre   = lowered(entry.get("pre", {}))
+        old_post  = lowered(entry.get("post", old_pre))
+        default   = [] if is_legacy(entry) else [UNLABELED]
+        for key in sorted(set(old_pre) - keys):
+            print(f"{chain_id} {rate_limits}: dropped {key} {old_pre[key]} (no longer live)")
+        for key in sorted(keys - set(old_pre)):
             print(f"{chain_id} {rate_limits}: added {key}" + ("" if is_legacy(entry) else " (label it)"))
-        default = [] if is_legacy(entry) else [UNLABELED]
-        entry["block"] = block
-        entry["pre"]   = {key: old.get(key, default) for key in sorted(keys)}
-        entry.setdefault("post", dict(entry["pre"]))
-        # Keep `block` first, for readability.
-        entry_items = {"block": entry.pop("block"), **entry}
-        entry.clear()
-        entry.update(entry_items)
-    write_key_file(spell_dir, data)
+        pre = {key: old_pre.get(key, old_post.get(key, default)) for key in sorted(keys)}
+        # The spell's own changes, carried over to the new `pre`. Once the spell has executed on chain they are part of
+        # `pre` already, and this is a no-op.
+        added   = {key: labels for key, labels in old_post.items() if key not in old_pre}
+        removed = set(old_pre) - set(old_post)
+        post    = {key: labels for key, labels in {**pre, **added}.items() if key not in removed}
+        entry["pre"]  = pre
+        entry["post"] = {key: post[key] for key in sorted(post)}
+    write_checkpoint(data)
 
 
-def cmd_check(spell_dir, base_ref):
-    data = load_key_file(spell_dir)
-    errors = []
-    for chain_id, rate_limits, entry, block, keys in chain_keys(spell_dir, data, base_ref):
-        if entry.get("block") != block:
-            errors.append(f"{chain_id} {rate_limits}: block is {entry.get('block')}, the fork block is {block}")
-        listed = {key.lower() for key in entry.get("pre", {})}
+def cmd_check(args):
+    options = parse_options(args, {"base"})
+    data    = load_checkpoint()
+    base    = load_base(options["base"])
+    errors  = []
+    for chain_id in CHAINS_BY_ID:
+        block = data.get(chain_id, {}).get("block")
+        if not block:
+            errors.append(f"chain {chain_id} has no fork block")
+        elif block < base.get(chain_id, {}).get("block", 0):
+            errors.append(f"chain {chain_id}: block {block} is behind the base checkpoint's {base[chain_id]['block']}")
+    if errors:
+        for error in errors:
+            print(error, file=sys.stderr)
+        sys.exit(1)
+    for chain_id, rate_limits, entry in each_rate_limits(data):
+        keys   = live_keys(chain_id, rate_limits, data[chain_id]["block"], base)
+        listed = set(lowered(entry.get("pre", {})))
         for key in sorted(keys - listed):
             errors.append(f"{chain_id} {rate_limits}: live key {key} is missing from pre")
         for key in sorted(listed - keys):
             errors.append(f"{chain_id} {rate_limits}: pre key {key} is not live on chain")
-    for chain_id, rate_limits, entry in each_rate_limits(data):
         if is_legacy(entry):
             continue
         for phase in ("pre", "post"):
@@ -274,7 +302,7 @@ def cmd_check(spell_dir, base_ref):
         print(error, file=sys.stderr)
     if errors:
         sys.exit(1)
-    print("rate limit key file matches the chain")
+    print("checkpoint matches the chain")
 
 
 def test_name(chain_id, label, phase):
@@ -302,7 +330,7 @@ def expected_tests(data):
 
 def listed_tests():
     output = subprocess.run(
-        ["forge", "test", "--list", "--json"], check=True, capture_output=True, text=True
+        ["forge", "test", "--list", "--json"], check=True, capture_output=True, text=True, cwd=ROOT
     ).stdout
     # Compilation warnings may precede the JSON document.
     listing = json.loads(output[output.index("{"):])
@@ -313,8 +341,10 @@ def listed_tests():
     return names
 
 
-def cmd_coverage(spell_dir, base_ref):
-    expected = expected_tests(load_key_file(spell_dir))
+def cmd_coverage(args):
+    if args:
+        fail("coverage takes no arguments")
+    expected = expected_tests(load_checkpoint())
     listed   = [name for name in listed_tests() if TEST_NAME.match(name)]
     errors   = []
     for name, labels in sorted(expected.items()):
@@ -334,17 +364,9 @@ def cmd_coverage(spell_dir, base_ref):
 
 def main():
     commands = {"update": cmd_update, "check": cmd_check, "coverage": cmd_coverage}
-    args = sys.argv[1:]
-    base_ref = "origin/master"
-    if "--base" in args:
-        index = args.index("--base")
-        if index + 1 >= len(args):
-            fail("--base needs a git ref")
-        base_ref = args[index + 1]
-        del args[index:index + 2]
-    if len(args) != 2 or args[0] not in commands:
-        fail(f"usage: {sys.argv[0]} {{{'|'.join(commands)}}} <spell proposal dir> [--base <git ref>]")
-    commands[args[0]](args[1].rstrip("/"), base_ref)
+    if len(sys.argv) < 2 or sys.argv[1] not in commands:
+        fail(f"usage: {sys.argv[0]} {{{'|'.join(commands)}}} [options]")
+    commands[sys.argv[1]](sys.argv[2:])
 
 
 if __name__ == "__main__":
