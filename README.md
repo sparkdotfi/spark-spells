@@ -37,7 +37,7 @@ python3 script/rate_limit_keys.py coverage                      # every label ha
 
 Fork blocks are taken at one time on every chain (`check` allows 12s of difference), since cross-chain tests relay
 messages between forks. For a new spell: move the checkpoint to the spell's fork time with `update`, label any new keys, and run the suite.
-`update` keeps the spell's own `post` changes on top of the new `pre`. `test_PAU_rateLimitKeyFile_postKeysFollowFromSpell`
+`update` keeps the spell's own `post` changes on top of the new `pre`. If the spell merged on `master` has not executed by the new fork time, `update` warns: its changes are not in `pre` and stay in `post`, which is right only if this spell's tests execute that spell first. `test_PAU_rateLimitKeyFile_postKeysFollowFromSpell`
 prints any `post` key the spell adds or removes. Add a `post` test for each integration the spell onboards and remove the
 tests of those it offboards. Keys that are live before their integration can be used get a staged test that asserts why.
 

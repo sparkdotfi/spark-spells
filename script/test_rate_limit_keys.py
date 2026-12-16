@@ -180,5 +180,37 @@ class BlockAtTimeTest(unittest.TestCase):
             self.assertEqual(len(rlk.skew_errors({"1": 1, "10": 2})), 1)
 
 
+class UnexecutedBaseSpellTest(unittest.TestCase):
+
+    BASE = {"1": {"block": 100, "rateLimits": {"0xRL": {
+        "pre":  {"0xkept": [], "0xremoved": []},
+        "post": {"0xkept": [], "0xadded": []},
+    }}}}
+
+    def warning(self, block, keys):
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            rlk.warn_unexecuted_base_spell("1", "0xrl", block, set(keys), self.BASE)
+        return err.getvalue()
+
+    def test_silent_when_base_spell_executed(self):
+        self.assertEqual(self.warning(200, ["0xkept", "0xadded"]), "")
+
+    def test_warns_when_base_spell_has_not_executed(self):
+        out = self.warning(200, ["0xkept", "0xremoved"])
+        self.assertIn("2 key(s)", out)
+        self.assertIn("0xadded", out)
+        self.assertIn("0xremoved", out)
+
+    def test_silent_when_block_not_moved(self):
+        self.assertEqual(self.warning(100, ["0xkept", "0xremoved"]), "")
+
+    def test_silent_for_new_rate_limits(self):
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            rlk.warn_unexecuted_base_spell("1", "0xother", 200, set(), self.BASE)
+        self.assertEqual(err.getvalue(), "")
+
+
 if __name__ == "__main__":
     unittest.main()
