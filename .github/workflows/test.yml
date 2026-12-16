@@ -36,6 +36,8 @@ jobs:
           RH_RPC_URL: ${{secrets.RH_RPC_URL}}
           XLAYER_RPC_URL: ${{secrets.XLAYER_RPC_URL}}
         run: |
+          # Merged key files on master are the trusted checkpoints the key sets are derived from.
+          git fetch --no-tags --depth=1 origin master
           for file in src/proposals/*/rate-limit-keys.json; do
             [ -e "$file" ] || continue
             python3 script/rate_limit_keys.py check    "$(dirname "$file")"
