@@ -212,5 +212,36 @@ class UnexecutedBaseSpellTest(unittest.TestCase):
         self.assertEqual(err.getvalue(), "")
 
 
+class CheckpointStructureTest(unittest.TestCase):
+
+    BASE = {"1": {"block": 100, "rateLimits": {"0xRL": {"controllers": {"PAU": "0xP"}, "pre": {}, "post": {}}}}}
+
+    def data(self, controllers):
+        return {"1": {"block": 200, "rateLimits": {"0xrl": {"controllers": controllers, "pre": {}, "post": {}}}}}
+
+    def test_base_controllers_must_stay(self):
+        self.assertEqual(rlk.base_structure_errors(self.data({"PAU": "0xp"}), self.BASE), [])
+        self.assertEqual(len(rlk.base_structure_errors(self.data({"ALM": "0xp"}), self.BASE)), 1)
+
+    def test_base_rate_limits_may_leave_only_without_live_keys(self):
+        data = {"1": {"block": 200, "rateLimits": {}}}
+        with mock.patch.object(rlk, "live_keys", return_value=set()):
+            self.assertEqual(rlk.base_structure_errors(data, self.BASE), [])
+        with mock.patch.object(rlk, "live_keys", return_value={"0xkey"}):
+            self.assertEqual(len(rlk.base_structure_errors(data, self.BASE)), 1)
+
+    def kind_errors(self, name, is_pau):
+        with mock.patch.object(rlk, "rpc_url", return_value="url"), \
+             mock.patch.object(rlk, "has_code", return_value=True), \
+             mock.patch.object(rlk, "is_pau_controller", return_value=is_pau):
+            return rlk.controller_kind_errors(self.data({name: "0xc"}))
+
+    def test_only_non_pau_controllers_are_legacy(self):
+        self.assertEqual(self.kind_errors("PAU", True), [])
+        self.assertEqual(self.kind_errors("ALM", False), [])
+        self.assertEqual(len(self.kind_errors("ALM", True)), 1)
+        self.assertEqual(len(self.kind_errors("PAU", False)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

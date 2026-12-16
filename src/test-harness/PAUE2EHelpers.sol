@@ -143,6 +143,22 @@ abstract contract PAUE2EHelpers is SpellRunner {
     /*** Rate limit key file checks                                                             ***/
     /**********************************************************************************************/
 
+    /// @dev No contract lists its rate limit keys, so `pre` can only be checked against the chain's event history. The
+    ///      script does that trusting nothing on this branch: only the checkpoint on origin/master and the chain. It also
+    ///      checks fork block alignment, labels and the checkpoint's structure against origin/master.
+    function test_PAU_rateLimitKeyFile_matchesChain() external {
+        string[] memory command = new string[](3);
+        command[0] = "python3";
+        command[1] = "script/rate_limit_keys.py";
+        command[2] = "check";
+
+        VmSafe.FfiResult memory result = vm.tryFfi(command);
+
+        if (result.exitCode != 0) console2.log(string(result.stderr));
+
+        assertEq(result.exitCode, 0, "PAUE2E/checkpoint-does-not-match-chain (see python3 script/rate_limit_keys.py check)");
+    }
+
     /// @dev Every controller in the key file uses the RateLimits contract it is listed under, before and after the spell.
     function test_PAU_rateLimitKeyFile_controllersUseTheirRateLimits() external {
         _assertControllersUseTheirRateLimits(PRE);
@@ -219,6 +235,13 @@ abstract contract PAUE2EHelpers is SpellRunner {
                     IController(entries[i].controllers[j]).rateLimits(),
                     entries[i].rateLimits,
                     string.concat("PAUE2E/controller-rate-limits-mismatch: ", entries[i].controllerNames[j])
+                );
+
+                // Only a controller that is not a PAU may be listed as legacy, which skips the label checks.
+                assertEq(
+                    _isPAUController(entries[i].controllers[j]),
+                    !_eq(entries[i].controllerNames[j], LEGACY_CONTROLLER),
+                    string.concat("PAUE2E/controller-kind-mismatch: ", entries[i].controllerNames[j])
                 );
             }
         }

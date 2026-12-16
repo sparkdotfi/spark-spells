@@ -78,6 +78,7 @@ REGISTRY_FILES = {c["name"]: c["registry"] for c in _CHAIN_TABLE}
 REGISTRY_DIR = "lib/spark-address-registry/src"
 REGISTRY_PAU_CONTROLLER = re.compile(r"\b(\w*PAU_CONTROLLER)\s*=\s*(0x[0-9a-fA-F]{40})")
 RATE_LIMITS_SELECTOR = "0xf0921594"  # rateLimits()
+ACCESS_CONTROLS_SELECTOR = "0x748365ef"  # accessControls(), which only diamond-pau controllers have
 CONTROLLER_NAME = re.compile(r"^[A-Z0-9_]+$")
 
 CHAINS_BY_ID = {str(chain_id): (name, *rest) for name, (chain_id, *rest) in CHAINS.items()}
@@ -326,6 +327,54 @@ def registry_errors(data):
     ]
 
 
+def is_pau_controller(url, address, block):
+    """Whether `address` answers `accessControls()` at `block`, as diamond-pau controllers do and ALM controllers do not."""
+    result, error = rpc(url, "eth_call", [{"to": address, "data": ACCESS_CONTROLS_SELECTOR}, block])
+    if error is not None:
+        if "revert" in str(error).lower():
+            return False
+        fail(f"{address}.accessControls() failed at {block}: {error}")
+    return result is not None and len(result) == 66
+
+
+def controller_kind_errors(data):
+    """A controller is named ALM exactly when it is not a PAU controller, so no PAU can skip the label checks as legacy.
+    A controller deployed after the fork block is checked by the forge tests once the spell has executed."""
+    errors = []
+    for chain_id, rate_limits, entry in each_rate_limits(data):
+        url, block = rpc_url(chain_id), data[chain_id]["block"]
+        for name, address in entry.get("controllers", {}).items():
+            if not has_code(url, address, block):
+                if name == LEGACY_CONTROLLER:
+                    errors.append(f"{chain_id} {rate_limits}: {LEGACY_CONTROLLER} controller {address} has no code at block {block}")
+                continue
+            if (name == LEGACY_CONTROLLER) == is_pau_controller(url, address, hex(block)):
+                kind = "a PAU controller" if name == LEGACY_CONTROLLER else f"not a PAU controller, so it must be named {LEGACY_CONTROLLER}"
+                errors.append(f"{chain_id} {rate_limits}: controller {name} {address} is {kind}")
+    return errors
+
+
+def base_structure_errors(data, base):
+    """Every RateLimits contract and controller on the base checkpoint stays, unchanged. New ones come only from `add`.
+    A RateLimits contract may leave only once none of its keys is live."""
+    errors = []
+    for chain_id, base_chain in base.items():
+        if chain_id not in CHAINS_BY_ID:
+            continue
+        listed = {k.lower(): v for k, v in data.get(chain_id, {}).get("rateLimits", {}).items()}
+        for rate_limits, base_entry in base_chain.get("rateLimits", {}).items():
+            entry = listed.get(rate_limits.lower())
+            if entry is None:
+                if live_keys(chain_id, rate_limits, data[chain_id]["block"], base):
+                    errors.append(f"{chain_id} {rate_limits}: removed from the checkpoint while it has live keys")
+                continue
+            controllers = {name: address.lower() for name, address in entry.get("controllers", {}).items()}
+            for name, address in base_entry.get("controllers", {}).items():
+                if controllers.get(name) != address.lower():
+                    errors.append(f"{chain_id} {rate_limits}: controller {name} {address} of the base checkpoint is missing or changed")
+    return errors
+
+
 def block_header(chain_id, block):
     """(timestamp, number) of `block` (a number, or "latest")."""
     tag = hex(block) if isinstance(block, int) else block
@@ -486,6 +535,8 @@ def cmd_add(args):
     result, error = rpc(url, "eth_call", [{"to": address, "data": RATE_LIMITS_SELECTOR}, block])
     if error is not None or not result or len(result) != 66:
         fail(f"{address}.rateLimits() failed at {block}: {error or result}")
+    if not is_pau_controller(url, address, block):
+        fail(f"{address} is not a PAU controller (no accessControls() at {block})")
     rate_limits = "0x" + result[-40:]
     existing    = {k.lower(): k for k in chain.setdefault("rateLimits", {})}
     key         = existing.get(rate_limits.lower(), rate_limits)  # A shared RateLimits keeps its listed spelling.
@@ -509,6 +560,8 @@ def cmd_check(args):
     if not errors:
         errors += skew_errors({chain_id: data[chain_id]["block"] for chain_id in CHAINS_BY_ID})
     errors += registry_errors(data)
+    if not errors:
+        errors += base_structure_errors(data, base) + controller_kind_errors(data)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)

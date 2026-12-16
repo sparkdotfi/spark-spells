@@ -30,10 +30,18 @@ after the spell. Three pieces make that hold without any test depending on anoth
   `test_<CHAIN>_<CONTROLLER>_<pre|post>_<FACET>_<INSTANCE>`. Each calls a helper from `PAUE2EHelpers.sol` that takes the
   controller and the integration's parameters, and asserts that the keys it exercised are exactly its label's keys.
   `test_PAU_rateLimitKeyFile_*` check that `post` follows from `pre` and the spell's rate limit changes, that every
-  enabled integration has a label, and that every listed controller uses its RateLimits contract.
+  enabled integration has a label, that every listed controller uses its RateLimits contract, and that only non-PAU
+  controllers are listed as `ALM` (legacy entries skip the label checks).
 - `script/rate_limit_keys.py` keeps the checkpoint in step with the chain. The checkpoint on `origin/master` (or
   `--base <ref>`) is trusted, so a `pre` set is derived from it plus only the `RateLimitDataSet` logs since its block,
-  over RPC. No block explorer API is used, and the Solidity tests make no network calls for blocks or keys.
+  over RPC. No block explorer API is used.
+
+The checkpoint on a PR's branch is not trusted. `test_PAU_rateLimitKeyFile_matchesChain` runs `check` through ffi, so
+`forge test` alone verifies the branch's checkpoint against `origin/master` and the chain: fetch `master` first. `check`
+rebuilds every `pre` set, and requires every RateLimits contract and controller on `master` to stay unchanged (a
+RateLimits contract may leave once none of its keys is live). It also requires a controller to be named `ALM` exactly
+when it is not a PAU controller. Reviewers still need to read any change to the script, the workflow or the harness;
+a change to the checkpoint alone needs no review by eye.
 
 ```bash
 python3 script/rate_limit_keys.py update --time <unix>          # every chain's first block at or after a time
