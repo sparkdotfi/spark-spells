@@ -114,9 +114,15 @@ abstract contract SpellRunner is Test {
             chainId : 4663
         }));
 
+        setChain("avalanche", ChainData({
+            name    : "Avalanche",
+            rpcUrl  : _rpcUrlOr("AVALANCHE_RPC_URL", "https://api.avax.network/ext/bc/C/rpc"),
+            chainId : 43114
+        }));
+
         setChain("xlayer", ChainData({
             name    : "XLayer",
-            rpcUrl  : _xlayerRpcUrl(),
+            rpcUrl  : _rpcUrlOr("XLAYER_RPC_URL", "https://rpc.xlayer.tech"),
             chainId : 196
         }));
 
@@ -166,11 +172,11 @@ abstract contract SpellRunner is Test {
         return vm.readFile(string.concat(vm.projectRoot(), "/", CHECKPOINT_PATH));
     }
 
-    // `XLAYER_RPC_URL` if set and non-empty (CI exports unset secrets as empty strings), else the public endpoint.
-    function _xlayerRpcUrl() internal view returns (string memory rpcUrl) {
-        rpcUrl = vm.envOr("XLAYER_RPC_URL", string(""));
+    // `envName` if set and non-empty (CI exports unset secrets as empty strings), else the public endpoint.
+    function _rpcUrlOr(string memory envName, string memory publicRpcUrl) internal view returns (string memory rpcUrl) {
+        rpcUrl = vm.envOr(envName, string(""));
 
-        if (bytes(rpcUrl).length == 0) rpcUrl = "https://rpc.xlayer.tech";
+        if (bytes(rpcUrl).length == 0) rpcUrl = publicRpcUrl;
     }
 
     /// @dev to be called in setUp
