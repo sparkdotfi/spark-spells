@@ -21,3 +21,4 @@ node_modules/
 
 .vscode/
 checklists/
+__pycache__/

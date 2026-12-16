@@ -48,11 +48,14 @@ Commands (`--base <git ref>` overrides the base ref):
 forge uses (MAINNET_RPC_URL, BASE_RPC_URL, ...).
 """
 
+import http.client
 import json
 import os
+import random
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -83,6 +86,20 @@ RATE_LIMITS_SELECTOR = "0xf0921594"  # rateLimits()
 CONTROLLER_NAME = re.compile(r"^[A-Z0-9_]+$")
 
 CHAINS_BY_ID = {str(chain_id): (name, *rest) for name, (chain_id, *rest) in CHAINS.items()}
+
+# Transient RPC failures are retried with capped exponential backoff and jitter; only a provider's refusal of an
+# `eth_getLogs` block range splits the range. Any other error fails at once with the provider's message.
+RPC_ATTEMPTS        = 6
+RPC_TIMEOUT_SECONDS = 120
+TRANSIENT_HTTP      = {408, 425, 429, 500, 502, 503, 504}
+TRANSIENT_MESSAGES  = (
+    "rate limit", "too many requests", "capacity", "timeout", "timed out", "temporarily", "try again",
+    "overloaded", "unavailable",
+)
+RANGE_MESSAGES      = (
+    "block range", "range too", "range is too", "response size", "too many results", "more than 10000",
+    "query returned more than", "max results", "logs limit", "limit exceeded", "exceeds max",
+)
 
 TEST_NAME = re.compile(r"^test_[A-Z0-9]+_[A-Z0-9_]+_(pre|post)_[A-Z0-9_]+$")
 
@@ -138,24 +155,71 @@ def rpc_url(chain_id):
     return url
 
 
-def rpc(url, method, params):
+class RpcError(Exception):
+    def __init__(self, message, transient):
+        super().__init__(message)
+        self.transient = transient
+
+
+def error_text(error):
+    if isinstance(error, dict):
+        data = f" {json.dumps(error['data'])}" if error.get("data") not in (None, "") else ""
+        return f"{error.get('code')} {error.get('message', '')}{data}"
+    return str(error)
+
+
+def is_transient(error):
+    text = error_text(error).lower()
+    return any(message in text for message in TRANSIENT_MESSAGES)
+
+
+def is_range_refusal(error):
+    text = error_text(error).lower()
+    return any(message in text for message in RANGE_MESSAGES)
+
+
+def rpc_once(url, method, params):
+    """One JSON-RPC call. Raises `RpcError`, marked transient when retrying may succeed."""
     request = urllib.request.Request(
         url,
         json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
         {"content-type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=120) as response:
+        with urllib.request.urlopen(request, timeout=RPC_TIMEOUT_SECONDS) as response:
             body = json.load(response)
     except urllib.error.HTTPError as e:
-        return None, f"HTTP {e.code}"
+        try:
+            detail = e.read().decode(errors="replace")[:500]
+        except Exception:
+            detail = ""
+        raise RpcError(f"HTTP {e.code} {detail}".strip(), e.code in TRANSIENT_HTTP) from e
+    except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError, json.JSONDecodeError) as e:
+        raise RpcError(f"{type(e).__name__}: {e}", True) from e
     if "error" in body:
-        return None, body["error"]
-    return body["result"], None
+        raise RpcError(error_text(body["error"]), is_transient(body["error"]))
+    return body["result"]
+
+
+def sleep(seconds):
+    time.sleep(seconds)
+
+
+def rpc(url, method, params):
+    """`(result, None)`, or `(None, error)` once the error is not transient or every attempt has failed."""
+    for attempt in range(RPC_ATTEMPTS):
+        try:
+            return rpc_once(url, method, params), None
+        except RpcError as e:
+            if not e.transient or attempt == RPC_ATTEMPTS - 1:
+                return None, str(e)
+            delay = min(2 ** attempt, 30) + random.uniform(0, 1)
+            print(f"{method}: {e}; retrying in {delay:.1f}s", file=sys.stderr)
+            sleep(delay)
 
 
 def get_logs(url, address, from_block, to_block):
-    """Fetch `RateLimitDataSet` logs, splitting the block range whenever the provider refuses it."""
+    """Fetch `RateLimitDataSet` logs, splitting the block range only when the provider refuses its size."""
     logs, error = rpc(url, "eth_getLogs", [{
         "fromBlock": hex(from_block),
         "toBlock":   hex(to_block),
@@ -164,8 +228,8 @@ def get_logs(url, address, from_block, to_block):
     }])
     if error is None:
         return logs
-    if from_block == to_block:
-        fail(f"eth_getLogs failed for {address} at block {from_block}: {error}")
+    if not is_range_refusal(error) or from_block == to_block:
+        fail(f"eth_getLogs failed for {address} in blocks {from_block}..{to_block}: {error}")
     middle = (from_block + to_block) // 2
     return get_logs(url, address, from_block, middle) + get_logs(url, address, middle + 1, to_block)
 

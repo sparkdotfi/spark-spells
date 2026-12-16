@@ -37,6 +37,7 @@ jobs:
           XLAYER_RPC_URL: ${{secrets.XLAYER_RPC_URL}}
         run: |
           # The checkpoint on master is trusted; only logs since its blocks are fetched.
+          python3 -m unittest discover -s script
           git fetch --no-tags --depth=1 origin master
           python3 script/rate_limit_keys.py check
           python3 script/rate_limit_keys.py coverage
