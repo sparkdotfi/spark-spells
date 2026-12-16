@@ -41,6 +41,8 @@ interface IPAUAgentLike {
 
     function getActor(uint256 index) external view returns (address);
 
+    function getIsActor(address account) external view returns (bool);
+
     function call(address target, bytes memory data) external payable returns (bytes memory result);
 
 }
@@ -909,11 +911,12 @@ abstract contract PAUE2EHelpers is SpellRunner {
     /*** Calls                                                                                  ***/
     /**********************************************************************************************/
 
-    /// @dev Any holder of the allocator role on the controller's access controls.
+    /// @dev The single holder of the allocator role on the controller's access controls. A PAU has one allocator (its
+    ///      administered agent); a second one is a change the tests should not pick between silently.
     function _allocator(address controller) internal view returns (address) {
         IAccessControlEnumerable accessControls = IAccessControlEnumerable(IController(controller).accessControls());
 
-        require(accessControls.getRoleMemberCount(PAU_ALLOCATOR_ROLE) > 0, "PAUE2E/no-allocator");
+        require(accessControls.getRoleMemberCount(PAU_ALLOCATOR_ROLE) == 1, "PAUE2E/not-one-allocator");
 
         return accessControls.getRoleMember(PAU_ALLOCATOR_ROLE, 0);
     }
@@ -953,7 +956,8 @@ abstract contract PAUE2EHelpers is SpellRunner {
     }
 
     /// @dev The externally driven `caller`, and the call (`to`, `payload`) it makes so that `account` calls `target`
-    ///      with `data`, through `depth` agents.
+    ///      with `data`, through `depth` agents. Each agent's first actor is used: an agent gives all of its actors the
+    ///      same power, so which one acts does not change what is tested.
     function _agentCall(address account, address target, bytes memory data)
         internal view returns (address caller, address to, bytes memory payload, uint256 depth)
     {
@@ -971,13 +975,27 @@ abstract contract PAUE2EHelpers is SpellRunner {
         }
     }
 
-    /// @dev Multisigs and other contracts revert on, or do not return a word for, `actorCount()`.
+    /// @dev An administered agent answers `actorCount()` and, if it has actors, `getIsActor(getActor(0)) == true`. Multisigs
+    ///      and other contracts revert on these (a Safe reverts on all three), or do not return a word for them.
     function _isAgent(address account) internal view returns (bool) {
         if (account.code.length == 0) return false;
 
         ( bool success, bytes memory result ) = account.staticcall(abi.encodeCall(IPAUAgentLike.actorCount, ()));
 
-        return success && result.length == 32;
+        if (!success || result.length != 32) return false;
+
+        // An agent without actors is still an agent: `_agentCall` rejects it rather than acting as the agent itself.
+        if (abi.decode(result, (uint256)) == 0) return true;
+
+        ( success, result ) = account.staticcall(abi.encodeCall(IPAUAgentLike.getActor, (0)));
+
+        if (!success || result.length != 32) return false;
+
+        address actor = abi.decode(result, (address));
+
+        ( success, result ) = account.staticcall(abi.encodeCall(IPAUAgentLike.getIsActor, (actor)));
+
+        return success && result.length == 32 && abi.decode(result, (bool));
     }
 
     /// @dev Adds `amount` to `account`'s balance of `asset`.

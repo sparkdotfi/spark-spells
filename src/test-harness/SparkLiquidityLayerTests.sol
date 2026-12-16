@@ -4447,6 +4447,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
         ctx.controller = controller;
         ctx.proxy      = IALMProxy(address(MainnetController(controller).proxy()));
         ctx.rateLimits = IRateLimits(address(MainnetController(controller).rateLimits()));
+        // All relayers have the same power, so which one acts does not change what is tested.
         ctx.relayer    = IAccessControlEnumerable(controller).getRoleMember(MainnetController(controller).RELAYER(), 0);
     }
 
@@ -4557,7 +4558,7 @@ abstract contract SparkLiquidityLayerTests is PAUIntegrationTests {
     function _spUsdtVaultSetter(address vault) internal view returns (address) {
         ISparkVaultV2Like sparkVault = ISparkVaultV2Like(vault);
 
-        require(sparkVault.getRoleMemberCount(sparkVault.SETTER_ROLE()) > 0, "SLL/no-vault-setter");
+        require(sparkVault.getRoleMemberCount(sparkVault.SETTER_ROLE()) == 1, "SLL/not-one-vault-setter");
 
         return sparkVault.getRoleMember(sparkVault.SETTER_ROLE(), 0);
     }
